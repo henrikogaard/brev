@@ -11,5 +11,9 @@
 	     get a store that never leaves the device. -->
 	<key>com.apple.developer.ubiquity-kvstore-identifier</key>
 	<string>$(TeamIdentifierPrefix)$(CFBundleIdentifier)</string>
+	<!-- Sign-in code alerts are time sensitive, so they show during a Focus.
+	     Requires Time Sensitive Notifications on the App ID. -->
+	<key>com.apple.developer.usernotifications.time-sensitive</key>
+	<true/>
 </dict>
 </plist>

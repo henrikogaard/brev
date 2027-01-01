@@ -45,9 +45,7 @@ struct BrevApp: App {
     @State private var mailWindowSettings = MailWindowSettings()
     /// A link for the Settings window of its own.
     @State private var settingsSectionRequest: SettingsSection?
-    @State private var isShowingAddAccountSheet = false
-    /// Email handed to the add-account sheet when signing in a restored account.
-    @State private var addAccountPrefillEmail = ""
+    @State private var accountSetupRequest: MailAccountSetupRequest?
     @State private var pendingComposePrefill: ComposePrefill?
     @State private var pendingNotificationRoute: NotificationMailRoute?
     @State private var showRestoreErrorAlert = false
@@ -139,6 +137,8 @@ struct BrevApp: App {
         )
     }
 
+    private var isShowingAddAccountSheet: Bool { accountSetupRequest != nil }
+
     var body: some Scene {
         WindowGroup(id: BrevWindowID.main) {
             Group {
@@ -164,16 +164,14 @@ struct BrevApp: App {
                             guard session.reauthenticate(account: account) == .credentialsRequired else {
                                 return
                             }
-                            addAccountPrefillEmail = account.emailAddress
-                            isShowingAddAccountSheet = true
+                            accountSetupRequest = MailAccountSetupRequest(emailAddress: account.emailAddress)
                         },
                         onOpenCalendar: { openWindow(id: BrevWindowID.calendar) },
                         onOpenContacts: { openWindow(id: BrevWindowID.contacts) },
                         onOpenTasks: { openWindow(id: BrevWindowID.tasks) },
                         onSettingsMailboxContextChange: { settingsMailboxContextStore.update($0) },
                         onAddAccount: {
-                            addAccountPrefillEmail = ""
-                            isShowingAddAccountSheet = true
+                            accountSetupRequest = MailAccountSetupRequest()
                         },
                         signatureContextProvider: { account in
                             AppSessionFactory.composeSignatureContext(for: account)
@@ -261,10 +259,9 @@ struct BrevApp: App {
                     )
                 )
             }
-            .sheet(isPresented: $isShowingAddAccountSheet) {
-                MailAccountSetupSheet(session: session, initialEmailAddress: addAccountPrefillEmail) {
-                    isShowingAddAccountSheet = false
-                    addAccountPrefillEmail = ""
+            .sheet(item: $accountSetupRequest) { request in
+                MailAccountSetupSheet(session: session, initialEmailAddress: request.emailAddress) {
+                    accountSetupRequest = nil
                 }
                 .brevRootAppearance(session: session)
             }
@@ -329,6 +326,12 @@ struct BrevApp: App {
                     canRetrySessionRestore: session.canRetrySessionRestore
                 )
                 session.installNotificationActionHandlers(on: appDelegate.notificationDelegate)
+                appDelegate.notificationDelegate.onOpenSettings = {
+                    Task { @MainActor in
+                        NSApplication.shared.activate()
+                        openSettings(.notifications)
+                    }
+                }
                 session.startReconnectMutationReplay(monitor: networkMonitor)
                 if !IsolatedMockConfiguration.isRequested() {
                     session.startSleepWakeLifecycle()
@@ -573,7 +576,7 @@ struct BrevApp: App {
             onReauthorizeGooglePIMSource: { accountID, kind in
                 _ = try await session.reauthorizeGooglePIMSource(accountID: accountID, kind: kind)
             },
-            onAddAccount: { isShowingAddAccountSheet = true },
+            onAddAccount: { accountSetupRequest = MailAccountSetupRequest() },
             onSignOut: { account in await session.signOut(account: account) },
             onRemoveAccount: { account, deleteLinkedSourceCache in
                 await session.removeAccount(
@@ -588,8 +591,7 @@ struct BrevApp: App {
                 await session.revokesProviderAccessOnRemoval(of: account)
             },
             onSignInRestoredAccount: { entry in
-                addAccountPrefillEmail = entry.account.emailAddress
-                isShowingAddAccountSheet = true
+                accountSetupRequest = MailAccountSetupRequest(emailAddress: entry.account.emailAddress)
             },
             onAIProviderConfigurationChanged: {
                 await session.reloadConfiguredAIBackends()

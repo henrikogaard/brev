@@ -41,11 +41,13 @@ public extension BrevTheme {
         }
     }
 
-    /// The default pair separates navigation surfaces from the reading canvas.
+    /// Paper and Graphite separate navigation surfaces from the reading canvas.
     var usesLayeredSurfaces: Bool { id == "graphite" || id == "paper" }
 
     /// Keep selection visible after the keyboard moves to another pane.
     var inactiveSelection: BrevColor {
+        // Ash is the default in dark mode. Its control gray alone is too close to the canvas to show a selection.
+        if id == "ash" { return bgSecondary.mixed(with: selection, amount: 0.5) }
         guard usesLayeredSurfaces else { return bgSecondary }
         return bgTertiary.mixed(with: textPrimary, amount: mode == .dark ? 0.065 : 0.055)
     }
@@ -68,7 +70,7 @@ public extension BrevTheme {
         text: "#F3F3F3", detail: "#B9B9B9", action: "#E5E5E5", danger: "#FF7F76"
     )
 
-    /// Soft gray with a warm neutral highlight.
+    /// Soft gray with a warm neutral highlight. The default in dark mode.
     static let ash = workspace(
         "Ash", canvas: "#292929", control: "#333333", hover: "#424242", selected: "#464646",
         text: "#F9F9F9", detail: "#CCCCCC", action: "#E2D4BE", danger: "#FF9A92"

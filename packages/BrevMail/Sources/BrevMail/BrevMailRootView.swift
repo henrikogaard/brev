@@ -1853,6 +1853,16 @@ public struct BrevMailRootView: View {
         )
     }
 
+    #if os(iOS)
+    /// The assistant offers one Undo for a bulk archive, so its sheets show the toast too.
+    private func hostingUndoToast(_ content: some View) -> some View {
+        content.mailSheetToast {
+            undoToastContent(bottomPadding: BrevSpacing.sm)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: undoToastIdentity)
+        }
+    }
+    #endif
+
     @ViewBuilder
     private var mailWorkspaceChrome: some View {
         #if os(macOS)
@@ -1879,7 +1889,7 @@ public struct BrevMailRootView: View {
         }
         .sheet(isPresented: $showsHomeAssistant) {
             NavigationStack {
-                assistantDestinationPane
+                hostingUndoToast(assistantDestinationPane)
                     .navigationTitle(Text("Ask Brev", bundle: .module))
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -1897,7 +1907,7 @@ public struct BrevMailRootView: View {
             // inspector uses.
             let chatBackend = selectedBackend
             NavigationStack {
-                MailboxChatPanel(
+                hostingUndoToast(MailboxChatPanel(
                     scope: MailContextColumnScopePolicy.chatScope(
                         selectedHeader: navigation.selectedHeader,
                         focusedFolder: selectedFolder
@@ -1941,7 +1951,7 @@ public struct BrevMailRootView: View {
                     },
                     onOpenSettings: onOpenSettings,
                     onScheduleFollowUpReminder: scheduleCommittedFollowUpReminder
-                )
+                ))
                 .navigationTitle(Text("Ask Brev", bundle: .module))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -11610,32 +11620,18 @@ public struct BrevMailRootView: View {
         let cachedProvider = supportsCachedHeaders
             ? backend.extensionService(CachedMessageHeaderProviding.self)
             : nil
-        // Alert for the first message that is still unread, not blindly the first ID.
-        var candidate: (id: String, preview: MessageHeader?)?
-        for id in messageIDs {
-            let header = await cachedProvider?.cachedMessageHeader(messageID: id, folderID: folderID)
-            if NewMailNotificationPolicy.isEligibleLiveArrival(
-                folderID: folderID,
-                inboxFolderID: inboxFolderID,
-                preview: header
-            ) {
-                candidate = (id, header)
-                break
-            }
-        }
-        guard let candidate else { return }
-        let messageID = candidate.id
-        let preview = candidate.preview
-
         let mailboxID = await (try? backend.currentMailbox().id) ?? backend.account.id
-        let sourceID = MailSourceID(accountID: backend.account.id, mailboxID: mailboxID)
-        let matchesFilter = NewMailNotificationPolicy.matchesAlertFilter(
-            settings.alertFilter,
-            header: preview,
-            sourceID: sourceID,
-            vipSettings: settingsStore.vipSenderSettings()
-        )
-        guard matchesFilter else { return }
+        guard let candidate = await NewMailNotificationPolicy.windowAlert(
+            messageIDs: messageIDs,
+            folderID: folderID,
+            inboxFolderID: inboxFolderID,
+            filter: settings.alertFilter,
+            sourceID: MailSourceID(accountID: backend.account.id, mailboxID: mailboxID),
+            vipSettings: settingsStore.vipSenderSettings(),
+            header: { await cachedProvider?.cachedMessageHeader(messageID: $0, folderID: folderID) }
+        ) else { return }
+        let messageID = candidate.messageID
+        let preview = candidate.preview
 
         if decision.shouldDeliver {
             // A notification reply sends at once: Undo Send applies to the

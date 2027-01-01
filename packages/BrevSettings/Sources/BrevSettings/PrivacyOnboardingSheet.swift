@@ -163,14 +163,14 @@ public struct PrivacyOnboardingSheet: View {
     @ViewBuilder
     private var groups: some View {
         SettingsGroup(subtitle: settingsPhoneNote(String(
-            localized: "People in Contacts and people you have written to count as people you know. Other senders can't see that you opened their mail. Logos come from the domain the message came from. Gravatar gets the address in scrambled form.",
+            localized: "Images can reveal when you open mail. Rules for all mail, individual senders or domains still apply. Logos contact the sender’s domain. Gravatar receives a hash of the sender’s address.",
             bundle: .module
         ))) {
             if showsFormatting {
                 SettingsToggleRow(
                     title: String(localized: "Load images from people I know", bundle: .module),
                     subtitle: String(
-                        localized: "People in Contacts and people you have written to. Other senders can't see that you opened their mail.",
+                        localized: "Includes contacts and people you’ve emailed. Other image rules still apply. Loading images can reveal that you opened a message.",
                         bundle: .module
                     ),
                     isOn: $choices.allowRemoteContentForTrustedSenders

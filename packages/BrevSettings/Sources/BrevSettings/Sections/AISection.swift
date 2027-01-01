@@ -49,13 +49,10 @@ struct AISection: View {
                 assistants
                 helpsWith
                 maySee
+                SettingsFootnote(AIWriterDisclosure.chatContext, endsPage: true)
                 #if os(macOS)
                 more
                 #endif
-                SettingsFootnote(String(
-                    localized: "Brev sends text only when you ask it to, and only to the one you have chosen.",
-                    bundle: .module
-                ), endsPage: true)
             }
         }
         .settingsForm(item: $sheet) { sheet, isPushed in
@@ -94,7 +91,11 @@ struct AISection: View {
     private var assistants: some View {
         SettingsListGroup(
             title: Self.assistantsTitle,
-            note: settingsText(mac: String(localized: "Found on this Mac", bundle: .module), phone: "")
+            note: settingsText(mac: String(localized: "Found on this Mac", bundle: .module), phone: ""),
+            subtitle: String(
+                localized: "Choosing an assistant or pressing “Add and Use” turns on AI. Setup may contact the provider. When you ask, the assistant gets your request and relevant mail or drafts.",
+                bundle: .module
+            )
         ) {
             rows
         } actions: {
@@ -203,13 +204,19 @@ struct AISection: View {
         }
     }
 
+    private static let calendarNote = String(
+        localized: "Thread summaries can include matching meeting titles, times and conflicts.",
+        bundle: .module
+    )
+    private static let styleNote = String(
+        localized: "Style matching uses saved preferences and up to three excerpts from mail to the same recipients or others at the same domain. Brev filters sign-in codes it detects. Private details may remain.",
+        bundle: .module
+    )
+
     private var maySee: some View {
         SettingsGroup(
             title: String(localized: "May see", bundle: .module),
-            subtitle: settingsPhoneNote(String(
-                localized: "Summaries see only meetings that belong to the conversation, and whether the time is free. Your writing style is up to three short excerpts of your earlier mail to the same recipients, with private details removed.",
-                bundle: .module
-            ))
+            subtitle: settingsPhoneNote(Self.calendarNote + " " + Self.styleNote)
         ) {
             SettingsNavigationRow(
                 SettingsSubpage.aiAccounts.title,
@@ -219,19 +226,13 @@ struct AISection: View {
             )
             SettingsToggleRow(
                 title: Self.calendarTitle,
-                subtitle: String(
-                    localized: "Only meetings that belong to the conversation, and whether the time is free.",
-                    bundle: .module
-                ),
+                subtitle: Self.calendarNote,
                 isOn: setting(\.threadSummaryCalendarContextEnabled),
                 isEnabled: !model.isOff
             )
             SettingsToggleRow(
                 title: Self.styleTitle,
-                subtitle: String(
-                    localized: "Up to three short excerpts of your earlier mail to the same recipients, with private details removed.",
-                    bundle: .module
-                ),
+                subtitle: Self.styleNote,
                 isOn: setting(\.composeVoiceMatchingEnabled),
                 isEnabled: !model.isOff
             )

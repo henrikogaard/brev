@@ -72,6 +72,16 @@ struct SmartMailboxWorkflowsTests {
         // OTP code & verification link in Sent sample must be excluded/redacted before reaching any AI prompt.
         #expect(voice.recentSentSamples.allSatisfy { !$0.contains("482913") && !$0.contains("token=secret") })
 
+        // A domain match can include another recipient's name even after sign-in codes are filtered.
+        try await memoryStore.setPaused(true)
+        let sameDomain = await ComposeVoiceStyleContext.loadLocal(
+            recipientEmails: ["another@effektlageret.no"],
+            memoryStore: memoryStore,
+            cachedSentHeaders: sentHeaders
+        )
+        #expect(sameDomain.styleFacts.isEmpty)
+        #expect(sameDomain.recentSentSamples == [sentHeaders[1].snippet])
+
         let incoming = MessageHeader(
             id: "m1",
             threadID: "t1",

@@ -26,9 +26,9 @@ struct AppearanceThemeSettingsTests {
 
         #expect(settings.mode == .followSystem)
         #expect(settings.lightThemeID == "paper")
-        #expect(settings.darkThemeID == "graphite")
+        #expect(settings.darkThemeID == "ash")
         #expect(settings.resolvedThemeID(prefersDark: false) == "paper")
-        #expect(settings.resolvedThemeID(prefersDark: true) == "graphite")
+        #expect(settings.resolvedThemeID(prefersDark: true) == "ash")
         #expect(settings.followsSystemAppearance)
     }
 
@@ -47,10 +47,22 @@ struct AppearanceThemeSettingsTests {
         }
     }
 
-    @Test("Paper and Graphite distinguish blue actions from text and informational status")
+    @Test("dark mode starts in a neutral gray, and a saved Graphite stays")
+    func darkModeStartsInGray() throws {
+        let canvas = AppearanceThemeSettings.defaults.resolvedTheme(prefersDark: true).bgPrimary
+        #expect(canvas.hex == "#292929")
+
+        let defaults = try Self.makeDefaults()
+        var chosen = AppearanceThemeSettings.defaults
+        chosen.selectTheme(.graphite)
+        chosen.save(to: defaults)
+        #expect(AppearanceThemeSettings.load(from: defaults).resolvedTheme(prefersDark: true).id == "graphite")
+    }
+
+    @Test("The default pair distinguishes actions from text and informational status")
     func defaultActionColors() {
         let settings = AppearanceThemeSettings.defaults
-        for (dark, expected) in [(false, "#0755B4"), (true, "#91C3FF")] {
+        for (dark, expected) in [(false, "#0755B4"), (true, "#E2D4BE")] {
             let theme = settings.resolvedTheme(prefersDark: dark)
             #expect(theme.accent.hex == expected)
             #expect(!theme.accent.isAchromatic)
@@ -165,7 +177,7 @@ struct AppearanceThemeSettingsTests {
             [resolved.bgPrimary, resolved.bgSecondary, resolved.bgTertiary]
                 .allSatisfy { resolved.accent.contrastRatio(against: $0) >= 4.5 }
         )
-        #expect(resolved.bgPrimary == BrevTheme.graphite.bgPrimary)
+        #expect(resolved.bgPrimary == BrevTheme.ash.bgPrimary)
 
         var reset = restored
         reset.accentHex = nil
@@ -177,7 +189,7 @@ struct AppearanceThemeSettingsTests {
         #expect(
             AppearanceThemeSettings.load(from: defaults)
                 .resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: true)
-                .accent == BrevTheme.graphite.withActionAccent.accent
+                .accent == BrevTheme.ash.withActionAccent.accent
         )
     }
 
@@ -394,7 +406,7 @@ struct AppearanceThemeSettingsTests {
         )
 
         #expect(settings.resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: false).id == BrevTheme.paper.id)
-        #expect(settings.resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: true).id == BrevTheme.graphite.id)
+        #expect(settings.resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: true).id == BrevTheme.ash.id)
     }
 
     @Test("unsaved appearance theme settings are distinguishable from defaults")

@@ -16,6 +16,7 @@ All notable changes to Brev are documented here.
 ### Highlights
 
 - **Keep your place in long inboxes.** Brev keeps a smaller set of rows on screen as older mail loads and restores the visible message when new mail arrives. Cleanup of older offline mail includes accounts that finish loading later or need a retry. Deleting a message or collapsing a date far down the list no longer sends you back to the newest mail. The unified inbox reuses the same sorted list for reading and navigation.
+- **Dark mode starts in gray.** Brev uses Ash, a neutral gray, in dark mode instead of Graphite with its blue buttons. Light mode is still Paper. If you have saved a choice in Appearance, it stays. In Ash, the selected message is also easier to see when focus moves to another pane.
 - **Paper and Graphite** now pair a blue action color with distinct navigation and reading surfaces. Selected rows keep a visible highlight when focus moves, and compact lists have larger text. On iPad, the mailbox heading uses the same contrast as on iPhone and adapts to the column width at larger text sizes.
 
 - **Calendar, Contacts and Tasks live in the main window.** Switch between them and Mail with four buttons. Edit one date of a repeating event or the whole series, work offline, and choose read-only or editing for each service.
@@ -99,7 +100,7 @@ All notable changes to Brev are documented here.
 - On IMAP accounts, a search for a phrase in quotation marks finds messages with exactly those words together. Before, it found almost nothing.
 - On Mac, lines in plain-text mail and conversations are as wide as in other messages, and all category tabs stay visible in a narrow list. All Attachments groups files by month and shows the type, size, date and folder.
 - On Mac, Brev no longer stops responding when you return to Mail after resizing the window in Calendar, Contacts or Tasks, or open Subscriptions in a narrow window with the AI Sidebar open. In a narrow window, the sender's name is shown before the address.
-- On Mac, one click confirms when the assistant archives messages, and Undo brings them back. For other bulk changes you still type a phrase.
+- One click or tap confirms when the assistant archives messages, and Undo brings them back. For other bulk changes you still type a phrase.
 - On Mac, point at a message to archive, delete, flag or mark it. Arrow keys open and close conversations and step through replies.
 - When you archive, move or delete a message, the next one down the list opens. Before, Brev could jump up to an older message of a conversation above it. A search opens its first result.
 - On Mac, Undo appears at the bottom of the open message, above the reply field. New Message, Create Task and other small windows open at their full size, with a title bar in the color of your theme.
@@ -132,8 +133,16 @@ All notable changes to Brev are documented here.
 - New-mail notifications are on by default after you add an account. Choose all Inbox mail, people and VIPs, or VIPs only. They appear only for unread Inbox mail and can play one of three new tones.
 - Home on iPhone and iPad and Today on Mac gather replies, events and tasks. Before, Today left out events after the fourth one. Cleaning up shows who the mail is from first, and Triage on iPhone has four large buttons. The weekday and the date at the top are in the same typeface.
 - The Inbox widget uses your theme and account colors, shows clock times and opens the message you tap. It also comes in Lock Screen sizes. With previews off, it says how many messages are unread. Before, it said that you were all caught up.
+- On iPhone and iPad, a slow account no longer holds back new-mail alerts from your other accounts. If iOS stops Brev while it checks for mail, you get the alert the next time Brev checks. Before, that mail was never announced.
+- New mail from a VIP gives an alert also when much other mail arrives at the same time. Before, Brev looked only at a few of the messages and could miss it.
+- Swiping away a new-mail alert no longer opens the message. Tapping an alert while Brev is closed opens the message it is about.
+- On iPhone and iPad, Settings → Notifications says when Background App Refresh or Low Power Mode keeps Brev from alerting you while it is closed. Sign-in code alerts can show during a Focus that allows time-sensitive notifications.
+- The notification settings link that the system shows for Brev opens Settings → Notifications in Brev.
 - An expanded notification shows which account the message came to, and the share sheet shows thumbnails and sizes.
+- If Brev closes while it checks the servers of a new IMAP account, the account isn't added until you sign in again. Signing in again to an account keeps the password that works until the new one is accepted. Before, an unchecked account or password was saved, and Brev could wait a long time for it at the next start.
 - All Attachments, Subscriptions, Smart Views and saved searches show cached results at once and say when a list is incomplete.
+- On iPhone and iPad, **Sign In** for an account restored from a backup opens the sign-in for that account, and **Manage Smart Views** opens Smart Views. Before, the first did nothing and the second opened the front page of Settings.
+- On iPad, a message or draft in its own window can use Google Drive.
 - A Gmail account no longer gets stuck when very many changes are waiting, for example after a big cleanup in another app. Before, it stopped with "Gmail history exceeded the page limit (100)" and got no new mail. Now Brev starts over from the newest messages. Older mail that you archived, read, starred or deleted in another app meanwhile is corrected too.
 - Gmail sync, folder scrolling, and search pace batched requests below Gmail's per-second quota ceiling, retry brief rate limits cleanly instead of immediately locking out the account for 30 seconds, and pause background live-sync loops on iOS to prevent resume bursts.
 - Subscriptions, saved searches and the assistant stay open when Brev reloads your mailboxes. Before, Brev could jump back to Inbox.
@@ -157,6 +166,7 @@ All notable changes to Brev are documented here.
 
 ### Calendar, Contacts and Tasks
 
+- On Mac, an open event, contact or task has a **Back** button. It returns to what you had before, such as the week in Agenda. Escape does the same.
 - On iPhone, event dots in Month view stay visible when you select a day, even if the calendar color is close to the highlight.
 - Changes made offline wait in a queue and show **Pending sync**. If the item changed on the server, Brev asks what to keep. Changes to the same event are sent in the order you made them, and later ones wait while you decide about an earlier one. You can still delete the event meanwhile.
 - Moving or editing an event, contact or task removes the original only after the server confirms the new copy.
@@ -213,7 +223,7 @@ All notable changes to Brev are documented here.
 - Everything about one account, such as its signature, auto-reply, folders and calendars, is on that account's page. VIP, trusted and blocked senders are with the rules. Import, export and backup are in Storage.
 - Search in Settings finds each setting by its name or by other words for it, such as “do not disturb” for quiet hours, and opens the page at that row.
 - The AI page lists the AI apps on your Mac first. Claude Code and Codex also need a connector. Brev shows where it comes from and how big it is, and downloads it only when you say yes. Apple Intelligence, downloaded models, Ollama, LM Studio and services with your own key are under **Add Another…**.
-- Choose what AI may read: which accounts, your calendar, your writing style and its memory. Each account can have its own assistant or none.
+- Each mail account can have its own assistant or none. **Calendar in summaries** controls meeting details in thread summaries. Chat can use cached events and tasks across accounts.
 - AI in the compose window works with your own accounts. Before, it only worked in the demo.
 - AI apps outside Brev can reach your mail when you turn on **Let other AI apps read mail**. In 0.3.0 the switch had no effect in the downloaded app.
 - Downloaded AI models start on Mac when you have llama.cpp. Before, macOS stopped them. Adding your own AI service works too. Before, it could not be saved.
@@ -244,9 +254,10 @@ All notable changes to Brev are documented here.
 
 - The privacy notice now explains which notes sync through iCloud, when backups contain messages and how we handle support and website visits. It links to the policy and terms in English and Norwegian.
 - An AI app that Brev starts on your Mac runs with limits that macOS enforces. It can use its own folders and Brev's mail tools, but not the rest of your home folder, other disks or the clipboard. It stops after five minutes without use. The app sends what it is shown to its own provider and keeps its own history. [PRIVACY.md](PRIVACY.md) explains the details.
-- The AI app you choose can read the accounts you have left on for AI, one account per conversation. AI apps that you start outside Brev get nothing until you turn on **Let other AI apps read mail** and pick accounts.
-- When you use your own OpenAI key, Brev asks OpenAI not to store the answers. OpenAI otherwise keeps them for 30 days.
-- Before AI is turned on, Brev names the assistant and says where your text goes. Turning AI off withdraws that consent, so Brev asks again next time.
+- The AI app you choose can read the accounts you have left on for AI, one account per conversation. External clients on this Mac share the permissions you give them. You can allow calendar, task or memory access even with no mail accounts selected.
+- When you use your own OpenAI key, Brev asks OpenAI not to store the answers.
+- Settings now explains that choosing or adding an assistant turns on AI, what it can find in downloaded mail and memory, and how writing examples can include mail to others at the same domain. Ask Brev needs permission for each question that uses indexed attachment text. Other Mac apps with separate mail access can read excerpts without asking each time.
+- Sign Out explains which linked copies stay on the device. Account removal flags search text that can remain. The image prompt covers existing exceptions. The privacy notice covers those copies, unencrypted IMAP caches, the Mac agent activity log and automatic sharing of usage and crash data through TestFlight.
 - Ogard Labs AS (Norwegian organisation number 938 990 948) provides Brev and is its data controller from 24 December 2026. The privacy policy, the terms and the About page name the company. The privacy contact is still privacy@brevmail.eu. The policy links to the services Brev can connect to and explains that they may process information outside the EEA.
 - Brev no longer looks for an address book on your mail domain when you add a Google or Microsoft account over IMAP. That lookup sent the account's sign-in token to the domain's web server, which on a custom domain is not Google's or Microsoft's. Accounts that use the Gmail or Microsoft 365 connection were not affected.
 - Signing in to a Microsoft account over IMAP always uses Microsoft's mail servers. If the account's address was at another provider, such as Gmail, Brev sent the sign-in token to that provider's server.

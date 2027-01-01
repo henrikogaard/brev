@@ -241,8 +241,15 @@ test account once local OAuth and mailbox setup are ready.
 - [ ] Clear cached avatars discards previously resolved external
       images.
 - [ ] AI Writer is off by default.
-- [ ] Enabling AI Writer requires explicit consent, and the question names
-      the assistant that gets the text.
+- [ ] Enabling AI Writer requires explicit consent. **Use** and **Add and Use**
+      enable AI directly. If the turn-on prompt appears, it names the service
+      or says processing is on this device.
+- [ ] In English and Norwegian, check that AI settings and the prompt explain
+      mailbox search, chat history, cross-account calendar and task data and
+      active memory. Writing style mentions other recipients at the same
+      domain and warns that private details may remain.
+- [ ] Storage distinguishes permission for one chat question from separate
+      Mac app access to indexed attachment excerpts without repeat prompts.
 - [ ] Disabling AI Writer prevents compose AI actions from sending
       content.
 - [ ] Settings → AI lists the AI apps installed on this Mac at once. One

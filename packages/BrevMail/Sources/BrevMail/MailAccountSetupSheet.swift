@@ -12,6 +12,22 @@
 
 import SwiftUI
 
+/// A request to show ``MailAccountSetupSheet``.
+///
+/// Present it with `sheet(item:)`. The sheet keeps the address it is created
+/// with, so a separate flag and address could open it with the address missing.
+public struct MailAccountSetupRequest: Identifiable, Sendable {
+    public let id = UUID()
+    /// The account to sign in to again. Empty adds a new one.
+    public let emailAddress: String
+
+    /// Creates a request.
+    /// - Parameter emailAddress: The account to sign in to again. Empty adds a new one.
+    public init(emailAddress: String = "") {
+        self.emailAddress = emailAddress
+    }
+}
+
 /// Entry sheet for adding a mail account via standards IMAP/SMTP or native JMAP.
 public struct MailAccountSetupSheet: View {
     public enum ProtocolChoice: String, CaseIterable, Identifiable, Sendable {

@@ -211,7 +211,7 @@ public struct AgentAccessToolSpec: Identifiable, Equatable, Sendable {
             AgentAccessToolSpec(
                 name: "read_attachment_text",
                 permission: .read,
-                summary: String(localized: "Read the text in an attachment", bundle: .module)
+                summary: String(localized: "Read excerpts from indexed attachments", bundle: .module)
             ),
             at: 6
         )

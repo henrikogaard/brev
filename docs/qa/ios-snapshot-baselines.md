@@ -70,6 +70,7 @@ The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro
 | `NativeUtilitySheetsSnapshotTests/createMeeting()` | `NativeUtilitySheetsSnapshotTests/createMeeting.meeting-light.png` | The typed time appears above both date pickers. |
 | `PhoneMailboxSnapshotTests/home(dark:)` | `PhoneMailboxSnapshotTests/home-dark.*.png` | Graphite and Paper at 340 pt with a Join button and meeting host, a task, an unread reply and shortcuts to Ask Brev and Inbox. |
 | `PhoneMailboxSnapshotTests/askBrev()` | `PhoneMailboxSnapshotTests/askBrev.graphite.png` | The mailbox, provider, four prompt shortcuts and composer fit a narrow phone. |
+| `PhoneMailboxSnapshotTests/assistantSheetUndo(name:height:)` | `PhoneMailboxSnapshotTests/assistantSheetUndo-name-height.*.png` | After a bulk archive, Undo and Dismiss stay below the message field at half-sheet height (Paper) and at 300 pt, the height left above a keyboard (Graphite). Recorded by the [iOS comparison for #551](https://github.com/henrikogaard/brev/actions/runs/53049394013/job/164285724906). No keyboard is drawn. |
 | `PhoneMailboxSnapshotTests/liveSearchResults(dark:)` | `PhoneMailboxSnapshotTests/liveSearchResults-dark.*.png` | Graphite and Paper show two messages below one row of filters. |
 | `PhoneMailboxSnapshotTests/profiles(hasOwn:)` | `PhoneMailboxSnapshotTests/profiles-hasOwn.*.png` | The Profiles page before the first one is made, in dark mode, and with a saved profile and its mailboxes in light mode. |
 | `PhoneMailboxSnapshotTests/accountServices(dark:)` | `PhoneMailboxSnapshotTests/accountServices-dark.*.png` | The last step of adding an account: Calendar, Contacts and Tasks with one Connect each, and Continue with Mail Only. |
@@ -154,6 +155,44 @@ macOS 27.3. A Settings picture with many of them can fail there and pass on
 GitHub, so take its reference from the job's `.actual.png`. Both comparisons fail
 when a listed suite runs no tests, so neither job can report success for
 comparing nothing.
+
+## Privacy wording on iOS, 1 January 2027
+
+For [#556](https://github.com/henrikogaard/brev/pull/556), we reviewed the
+[iPhone 17 Pro comparison](https://github.com/henrikogaard/brev/actions/runs/53139759791/job/164579861720)
+at `dd96aad75` with Xcode 27.2, iOS 27.2 and English (US). Four light
+`SettingsFormSnapshotTests` references use that run’s actual images. The
+375-point width, heights, controls and selected values stay the same.
+
+- `page-ai` and `ai-in-use` show when setup can contact the provider and how
+  writing samples can include mail to others at the same domain. The active
+  assistant has a shorter “Turn off AI in Brev” label. Its 1,100-point view
+  ends after the writing warning. The shared chat context footer is visible
+  in `page-ai` and falls below the captured area in `ai-in-use`.
+- `ai-memory` adds a line about sharing saved facts and keeping them when
+  memory is off. The example facts and actions move down 18 points.
+- `page-storage` explains local indexing and permission to share excerpts
+  for one question. The storage values and attachment switch are unchanged.
+
+## Privacy wording on macOS, 1 January 2027
+
+For [#556](https://github.com/henrikogaard/brev/pull/556), we reviewed the
+[macOS 27 comparison](https://github.com/henrikogaard/brev/actions/runs/53139759791/job/164570702339)
+at `dd96aad75` with Xcode 27.2 and English (US). The 15 Settings references
+come from that job's actual images. The explanations fit and the selected
+assistant, switches, accounts and action order stay the same.
+
+- Five AI pages grow by 68 pixels to explain setup, writing samples and chat
+  context. The chat note now sits next to what AI can see. The neutral
+  “Installed” label follows [#546](https://github.com/henrikogaard/brev/pull/546).
+- Three Memory pages and Storage grow by 15 pixels for the extra line
+  about saved facts or access to indexed attachment excerpts.
+- Both external app views and four Privacy Choices views keep their size.
+  The copy explains mail permissions, calendar access and image exceptions.
+
+The two JMAP setup pictures and the light server setup picture also differed.
+The fields shifted vertically by one to four pixels. Their labels and controls
+were unchanged. We kept all three Mail references.
 
 ## Explicitly deferred suites
 

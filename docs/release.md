@@ -239,6 +239,11 @@ identifier `eu.brevmail.brev.ios`. Internal builds use Apple team
 `45AD7E7G5G`; confirm that team is signed in under Xcode Accounts before
 archiving.
 
+The app uses the **Time Sensitive Notifications** capability for sign-in code
+alerts, so the App ID must have it. Automatic signing may add it. If signing
+reports a missing entitlement, turn it on for the App ID in the Apple Developer
+portal. Prove it with `--dry-run` before the first upload that has it.
+
 ### One command
 
 `scripts/release-ios-beta.sh` runs every step below on the release Mac mini

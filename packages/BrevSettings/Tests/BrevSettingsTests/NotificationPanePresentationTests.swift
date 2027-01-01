@@ -32,4 +32,12 @@ struct NotificationPanePresentationTests {
         #expect(message == "Notifications from Brev are turned off in Settings.")
         #endif
     }
+
+    @Test("the page says why no alert comes while Brev is closed, and nothing when iOS allows it")
+    func background() {
+        #expect(NotificationPanePresentation.backgroundMessage(for: .available) == nil)
+        #expect(NotificationPanePresentation.backgroundMessage(for: .lowPowerMode)?.contains("Low Power Mode") == true)
+        #expect(NotificationPanePresentation.backgroundMessage(for: .off)?.contains("is off") == true)
+        #expect(NotificationPanePresentation.backgroundMessage(for: .restricted)?.contains("doesn't allow") == true)
+    }
 }

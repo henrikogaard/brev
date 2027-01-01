@@ -116,14 +116,14 @@ public final class BrevLocalNotificationCenter {
             actions: [markRead, archive],
             intentIdentifiers: [],
             hiddenPreviewsBodyPlaceholder: String(localized: "New mail", bundle: .module),
-            options: [.customDismissAction]
+            options: []
         )
         let replyCategory = UNNotificationCategory(
             identifier: Self.newMailReplyCategoryIdentifier,
             actions: [markRead, archive, reply],
             intentIdentifiers: [],
             hiddenPreviewsBodyPlaceholder: String(localized: "New mail", bundle: .module),
-            options: [.customDismissAction]
+            options: []
         )
         center.setNotificationCategories([
             category,
@@ -319,6 +319,7 @@ public final class BrevLocalNotificationCenter {
 
         do {
             try await center.add(request)
+            PendingNewMailRefreshStore.standard?.recordAnnounced(accountID: accountID, messageID: messageID)
         } catch {
             // Drop on the floor — the next event will surface another
             // notification, and we don't want to spam logs for transient

@@ -158,7 +158,8 @@ final class SettingsFixture {
     private func sampled(_ place: SettingsPlace, model: AIAssistantsModel) -> AnyView? {
         switch place {
         case SettingsPlace(.notifications): AnyView(NotificationSection(
-                settingsStore: store, accounts: Self.accounts, authorizationStatus: { .authorized }
+                settingsStore: store, accounts: Self.accounts,
+                authorizationStatus: { .authorized }, backgroundMail: { .available }
             ))
         case SettingsPlace(.storage): AnyView(StorageSection(
                 accounts: Self.accounts,
