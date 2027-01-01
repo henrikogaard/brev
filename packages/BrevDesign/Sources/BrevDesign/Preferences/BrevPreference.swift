@@ -24,7 +24,7 @@ import SwiftUI
 /// `UserDefaults.standard`.
 @MainActor
 @propertyWrapper
-public struct BrevPreference<Value: Hashable & Sendable>: @MainActor DynamicProperty {
+public struct BrevPreference<Value: Hashable & Sendable>: DynamicProperty {
     @Environment(\.brevPreferenceStore) private var environmentStore
     private let store: UserDefaults?
     private let key: String
