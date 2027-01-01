@@ -204,6 +204,21 @@ struct SettingsFormSnapshotTests {
         }
     }
 
+    @Test("notifications pane says when Background App Refresh is off", arguments: Variant.allCases)
+    func notificationsBackgroundOff(variant: Variant) throws {
+        try snapshot("notifications-background-off", variant: variant) { fixture in
+            NavigationStack {
+                NotificationSection(
+                    settingsStore: fixture.store,
+                    accounts: [fixture.account],
+                    authorizationStatus: { .authorized },
+                    backgroundMail: { .off }
+                )
+                .navigationTitle("Notifications")
+            }
+        }
+    }
+
     @Test("sign-in code consent shows switches only for assessed accounts", arguments: Variant.allCases)
     func signInCodes(variant: Variant) throws {
         try snapshot("signin-codes", variant: variant) { fixture in

@@ -286,12 +286,69 @@ struct NewMailNotificationCoordinatorTests {
         #expect(dismissed == [["m-1"], ["m-2"]])
     }
 
-    private nonisolated static func inboxMail(_ uid: Int, minutesAfterStart: Double) -> MessageHeader {
+    private nonisolated static func inboxMail(
+        _ uid: Int, minutesAfterStart: Double, from email: String = "s@example.org"
+    ) -> MessageHeader {
         MessageHeader(
-            id: "INBOX:\(uid)", threadID: "t\(uid)", folderID: "INBOX", from: Correspondent(email: "s@example.org"),
+            id: "INBOX:\(uid)", threadID: "t\(uid)", folderID: "INBOX", from: Correspondent(email: email),
             subject: "Mail \(uid)", snippet: "",
             date: Date(timeIntervalSince1970: 1_760_000_000 + minutesAfterStart * 60), isRead: false
         )
+    }
+
+    /// Seven new messages, with the VIP's as the oldest, past the five alerts of one check.
+    private nonisolated static let busyArrivals: [MessageHeader] = (2 ... 8).map { uid in
+        inboxMail(uid, minutesAfterStart: Double(uid), from: uid == 2 ? "vip@example.org" : "s@example.org")
+    }
+
+    private func vipCoordinator(
+        filter: NotificationAlertFilter,
+        refresh: @escaping @Sendable () async -> Void = {},
+        onPost: @escaping @MainActor (String) -> Void
+    ) -> NewMailNotificationCoordinator {
+        var settings = NotificationSettings.defaults
+        settings.alertFilter = filter
+        return NewMailNotificationCoordinator(
+            notificationSettingsProvider: { settings },
+            vipSettingsProvider: { VIPSenderSettings(senders: [VIPSender(email: "vip@example.org")]) },
+            refreshBackends: { _ in await refresh(); return nil },
+            postNotification: { onPost($0.messageID) }, deliveredRoutes: { [] }, applyBadgeCount: { _ in }
+        )
+    }
+
+    @Test("a background check alerts for a VIP behind five newer messages", arguments: [
+        (NotificationAlertFilter.vipsOnly, 1), (.allInbox, 5),
+    ])
+    func backgroundCheckFindsVIPInBusyInbox(filter: NotificationAlertFilter, count: Int) async {
+        let backend = BoundedHeaderTrackingBackend(
+            account: .preview, headersByFolderID: ["INBOX": [Self.inboxMail(1, minutesAfterStart: 0)]]
+        )
+        var posted: [String] = []
+        let coordinator = vipCoordinator(filter: filter, refresh: {
+            Self.busyArrivals.forEach(backend.insert)
+        }, onPost: { posted.append($0) })
+        _ = await coordinator.performBackgroundRefreshWithNotifications(backends: [backend])
+        #expect(posted.contains("INBOX:2"))
+        #expect(posted.count == count)
+    }
+
+    @Test("live arrivals alert for a VIP behind five newer messages", arguments: [
+        (NotificationAlertFilter.vipsOnly, 1), (.allInbox, 5),
+    ])
+    func liveArrivalsFindVIPInBusyInbox(filter: NotificationAlertFilter, count: Int) async {
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox, unreadCount: 7, totalCount: 7)
+        let backend = MockBackend(
+            account: .preview, extendedCapabilities: [.cachedMessageHeaders], folders: [inbox],
+            messagesByFolder: [inbox.id: Self.busyArrivals], automaticDeliveryEnabled: false
+        )
+        var posted: [String] = []
+        let coordinator = vipCoordinator(filter: filter) { posted.append($0) }
+        await coordinator.handleBackendEvent(
+            .messagesAdded(folderID: inbox.id, messageIDs: Self.busyArrivals.reversed().map(\.id)),
+            from: backend, allBackends: [backend]
+        )
+        #expect(posted.contains("INBOX:2"))
+        #expect(posted.count == count)
     }
 
     // A full run keeps the main actor busy for over a minute. The limit only ends a hang.

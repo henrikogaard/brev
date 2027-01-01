@@ -414,7 +414,8 @@ public final class NewMailNotificationCoordinator {
         let canInlineReply = supportsCachedHeaders
             && backend.capabilities.contains(.smtpOAuth)
 
-        for messageID in messageIDs.prefix(Self.maxAlertsPerBackgroundCycle) {
+        var candidates: [(messageID: String, preview: MessageHeader?)] = []
+        for messageID in messageIDs.prefix(NewMailNotificationPolicy.maxLiveArrivalLookups) {
             let preview = await cachedProvider?.cachedMessageHeader(
                 messageID: messageID,
                 folderID: folderID
@@ -434,6 +435,16 @@ public final class NewMailNotificationCoordinator {
             ) else {
                 continue
             }
+            candidates.append((messageID, preview))
+        }
+        let selected = NewMailNotificationPolicy.alertSelection(
+            from: candidates,
+            limit: Self.maxAlertsPerBackgroundCycle
+        ) { candidate in
+            candidate.preview.map { vipSettings.isVIP(email: $0.from.email) } ?? false
+        }
+
+        for (messageID, preview) in selected {
             guard markNotifiedIfNew(accountID: backend.account.id, messageID: messageID) else {
                 continue
             }
@@ -517,15 +528,20 @@ public final class NewMailNotificationCoordinator {
         // A notification reply sends at once; see the comment above.
         let canInlineReply = backend.capabilities.contains(.smtpOAuth)
 
-        for header in newlyArrivedUnread.prefix(Self.maxAlertsPerBackgroundCycle) {
-            guard NewMailNotificationPolicy.matchesAlertFilter(
+        let wanted = newlyArrivedUnread.filter { header in
+            NewMailNotificationPolicy.matchesAlertFilter(
                 settings.alertFilter,
                 header: header,
                 sourceID: baseline.sourceID,
                 vipSettings: vipSettings
-            ) else {
-                continue
-            }
+            )
+        }
+        let selected = NewMailNotificationPolicy.alertSelection(
+            from: wanted,
+            limit: Self.maxAlertsPerBackgroundCycle
+        ) { vipSettings.isVIP(email: $0.from.email) }
+
+        for header in selected {
             let isAnnounced = pendingRefreshes?.pendingRefresh(accountID: backend.account.id)?
                 .announcedMessageIDs.contains(header.id) ?? false
             guard !isAnnounced, markNotifiedIfNew(accountID: backend.account.id, messageID: header.id) else {

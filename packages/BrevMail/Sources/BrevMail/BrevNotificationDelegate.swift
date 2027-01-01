@@ -38,7 +38,35 @@ public final class BrevNotificationDelegate: NSObject, UNUserNotificationCenterD
         let completionHandler: () -> Void
     }
 
-    public var onOpen: ((NotificationMailRoute) -> Void)?
+    /// Opens a tapped alert. A tap that launches Brev arrives before the mail
+    /// window exists, so the last one waits here until this is set.
+    public var onOpen: ((NotificationMailRoute) -> Void)? {
+        get { stateLock.withLock { openHandler } }
+        set {
+            let pending: NotificationMailRoute? = stateLock.withLock {
+                openHandler = newValue
+                guard newValue != nil else { return nil }
+                defer { pendingOpen = nil }
+                return pendingOpen
+            }
+            if let pending { newValue?(pending) }
+        }
+    }
+
+    /// Opens Brev's own notification settings, for the link the system shows in
+    /// its settings. Waits like ``onOpen`` when it launches Brev.
+    public var onOpenSettings: (@Sendable () -> Void)? {
+        get { stateLock.withLock { openSettingsHandler } }
+        set {
+            let isPending = stateLock.withLock {
+                openSettingsHandler = newValue
+                guard newValue != nil else { return false }
+                defer { hasPendingOpenSettings = false }
+                return hasPendingOpenSettings
+            }
+            if isPending { newValue?() }
+        }
+    }
 
     public var onMarkRead: ActionHandler? {
         get {
@@ -166,6 +194,10 @@ public final class BrevNotificationDelegate: NSObject, UNUserNotificationCenterD
     }
 
     private let stateLock = NSLock()
+    private var openHandler: ((NotificationMailRoute) -> Void)?
+    private var pendingOpen: NotificationMailRoute?
+    private var openSettingsHandler: (@Sendable () -> Void)?
+    private var hasPendingOpenSettings = false
     private var markReadHandler: ActionHandler?
     private var archiveHandler: ActionHandler?
     private var replyHandler: ReplyHandler?
@@ -221,27 +253,67 @@ public final class BrevNotificationDelegate: NSObject, UNUserNotificationCenterD
             return
         }
 
-        switch response.actionIdentifier {
+        handleResponse(
+            actionIdentifier: response.actionIdentifier,
+            userText: (response as? UNTextInputNotificationResponse)?.userText,
+            route: route,
+            completionHandler: completionHandler
+        )
+    }
+
+    public func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        openSettingsFor notification: UNNotification?
+    ) {
+        handleOpenSettings()
+    }
+
+    func handleOpenSettings() {
+        let handler = stateLock.withLock {
+            hasPendingOpenSettings = openSettingsHandler == nil
+            return openSettingsHandler
+        }
+        handler?()
+    }
+
+    private func handleOpen(route: NotificationMailRoute) {
+        let handler = stateLock.withLock {
+            if openHandler == nil { pendingOpen = route }
+            return openHandler
+        }
+        handler?(route)
+    }
+
+    func handleResponse(
+        actionIdentifier: String,
+        userText: String?,
+        route: NotificationMailRoute,
+        completionHandler: @escaping () -> Void
+    ) {
+        switch actionIdentifier {
         case BrevLocalNotificationCenter.markReadActionIdentifier:
             handleMarkRead(route: route, completionHandler: completionHandler)
         case BrevLocalNotificationCenter.archiveActionIdentifier:
             handleArchive(route: route, completionHandler: completionHandler)
         case BrevLocalNotificationCenter.replyActionIdentifier:
-            guard let textResponse = response as? UNTextInputNotificationResponse else {
+            guard let userText else {
                 completionHandler()
                 return
             }
             handleReply(
                 route: route,
-                userText: textResponse.userText,
+                userText: userText,
                 completionHandler: completionHandler
             )
         case SignInCodeNotificationPolicy.copyCodeActionIdentifier:
             handleCopySignInCode(route: route, completionHandler: completionHandler)
         case SignInCodeNotificationPolicy.openLinkActionIdentifier:
             handleOpenSignInLink(route: route, completionHandler: completionHandler)
+        case UNNotificationDefaultActionIdentifier:
+            handleOpen(route: route)
+            completionHandler()
         default:
-            onOpen?(route)
+            // Swiping an alert away must not open its message.
             completionHandler()
         }
     }

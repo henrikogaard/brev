@@ -326,6 +326,12 @@ struct BrevApp: App {
                     canRetrySessionRestore: session.canRetrySessionRestore
                 )
                 session.installNotificationActionHandlers(on: appDelegate.notificationDelegate)
+                appDelegate.notificationDelegate.onOpenSettings = {
+                    Task { @MainActor in
+                        NSApplication.shared.activate()
+                        openSettings(.notifications)
+                    }
+                }
                 session.startReconnectMutationReplay(monitor: networkMonitor)
                 if !IsolatedMockConfiguration.isRequested() {
                     session.startSleepWakeLifecycle()

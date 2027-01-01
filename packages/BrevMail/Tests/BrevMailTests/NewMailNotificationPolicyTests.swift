@@ -503,6 +503,40 @@ struct NewMailNotificationPolicyTests {
         ))
     }
 
+    @Test("every VIP gets an alert, and other mail fills the rest of the limit in order")
+    func alertSelectionKeepsVIPs() {
+        func select(_ candidates: [String]) -> [String] {
+            NewMailNotificationPolicy.alertSelection(from: candidates, limit: 3) { $0.hasPrefix("vip") }
+        }
+        #expect(select(["a", "b", "c", "d", "vip1"]) == ["a", "b", "vip1"])
+        #expect(select(["vip1", "a", "vip2", "vip3", "vip4"]) == ["vip1", "vip2", "vip3", "vip4"])
+        #expect(select(["a", "b"]) == ["a", "b"])
+    }
+
+    @Test("an open window alerts for the VIP among the arrivals, and passes over mail the filter leaves out")
+    func windowAlertFindsWantedMail() async {
+        func alert(_ filter: NotificationAlertFilter, vips: [String]) async -> String? {
+            await NewMailNotificationPolicy.windowAlert(
+                messageIDs: ["read", "sam", "boss"],
+                folderID: "INBOX",
+                inboxFolderID: "INBOX",
+                filter: filter,
+                sourceID: nil,
+                vipSettings: VIPSenderSettings(senders: vips.map { VIPSender(email: $0) }),
+                header: { id in
+                    MessageHeader(
+                        id: id, threadID: id, folderID: "INBOX", from: Correspondent(email: "\(id)@example.org"),
+                        subject: "Lunch", snippet: "", date: Self.date(hour: 9), isRead: id == "read"
+                    )
+                }
+            )?.messageID
+        }
+        #expect(await alert(.vipsOnly, vips: ["boss@example.org"]) == "boss")
+        #expect(await alert(.allInbox, vips: ["boss@example.org"]) == "boss")
+        #expect(await alert(.allInbox, vips: []) == "sam")
+        #expect(await alert(.vipsOnly, vips: []) == nil)
+    }
+
     private static func settings(notificationsEnabled: Bool = true) -> NotificationSettings {
         NotificationSettings(
             notificationsEnabled: notificationsEnabled,

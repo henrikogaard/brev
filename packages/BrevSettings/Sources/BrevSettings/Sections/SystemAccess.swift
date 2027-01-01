@@ -25,6 +25,8 @@ import UIKit
 @MainActor
 enum SystemSettingsPage {
     case notifications
+    /// Brev's page in the iOS settings, which has the Background App Refresh switch.
+    case app
     case contacts
 
     static let openTitle = settingsText(
@@ -38,6 +40,8 @@ enum SystemSettingsPage {
         case .notifications:
             "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
                 + (Bundle.main.bundleIdentifier.map { "?id=" + $0 } ?? "")
+        case .app:
+            "x-apple.systempreferences:"
         case .contacts:
             "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts"
         }
@@ -45,9 +49,33 @@ enum SystemSettingsPage {
         #else
         let address = switch self {
         case .notifications: UIApplication.openNotificationSettingsURLString
-        case .contacts: UIApplication.openSettingsURLString
+        case .app, .contacts: UIApplication.openSettingsURLString
         }
         if let url = URL(string: address) { UIApplication.shared.open(url) }
+        #endif
+    }
+}
+
+/// Whether the system lets Brev check for mail while it is closed. The Mac app
+/// has no such limit.
+enum BackgroundMailStatus: Equatable, Sendable {
+    case available
+    case lowPowerMode
+    case off
+    case restricted
+
+    @MainActor static var current: Self {
+        #if os(iOS)
+        // First, because iOS pauses background refresh in this mode whatever the switch says.
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return .lowPowerMode }
+        return switch UIApplication.shared.backgroundRefreshStatus {
+        case .denied: .off
+        case .restricted: .restricted
+        case .available: .available
+        @unknown default: .available
+        }
+        #else
+        return .available
         #endif
     }
 }
