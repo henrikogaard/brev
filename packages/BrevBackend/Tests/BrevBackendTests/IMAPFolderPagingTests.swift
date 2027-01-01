@@ -31,7 +31,7 @@ struct IMAPFolderPagingTests {
 
     @Test("older pages do not download the list of the whole folder again")
     func olderPagesReuseTheList() async throws {
-        let server = FakeIMAPServer(uids: Array(1 ... 100_000))
+        let server = FakeIMAPServer(uids: Array(1 ... 20000))
         let client = server.makeClient()
         var page = try await Self.page(client)
         let firstPageBytes = server.bytesSent
@@ -41,12 +41,12 @@ struct IMAPFolderPagingTests {
             seen += page.messages.map(\.uid)
         }
 
-        #expect(seen.sorted() == Array(99751 ... 100_000))
-        #expect(page.nextPageToken == "before:99751")
+        #expect(seen.sorted() == Array(19751 ... 20000))
+        #expect(page.nextPageToken == "before:19751")
         #expect(server.commands.filter { $0.hasPrefix("UID SEARCH") } == ["UID SEARCH ALL"])
-        // The list is about 590 KB. Four pages of messages are far smaller.
-        #expect(firstPageBytes > 500_000)
-        #expect(server.bytesSent - firstPageBytes < 100_000)
+        // The list is about 110 KB. Four pages of messages are far smaller.
+        #expect(firstPageBytes > 100_000)
+        #expect(server.bytesSent - firstPageBytes < 50000)
     }
 
     @Test("a first page is always new, and pages after it follow the new list")

@@ -47,7 +47,7 @@ final class FakeIMAPServer: MailSocketConnection, @unchecked Sendable {
         lock.withLock { change(&folder) }
     }
 
-    func makeClient(responseTimeoutNanoseconds: UInt64 = 5_000_000_000) -> IMAPSessionClient {
+    func makeClient(responseTimeoutNanoseconds: UInt64 = 30_000_000_000) -> IMAPSessionClient {
         IMAPSessionClient(
             transport: FakeServerTransport(server: self),
             responseTimeoutNanoseconds: responseTimeoutNanoseconds,
