@@ -411,13 +411,36 @@ public struct IMAPAccountProvisioner: Sendable {
         discovery: MailAccountDiscoveryResult,
         password: String
     ) async throws -> BrevAccount {
-        let prepared = try await prepareAccount(
+        let prepared = try await prepareSignIn(
+            emailAddress: emailAddress,
+            displayName: displayName,
+            discovery: discovery,
+            password: password
+        )
+        try await save(prepared)
+        return prepared.account
+    }
+
+    /// Prepares a password sign-in without storing anything, keeping the name
+    /// of an account that signs in again without one.
+    func prepareSignIn(
+        emailAddress: String,
+        displayName: String?,
+        discovery: MailAccountDiscoveryResult,
+        password: String
+    ) async throws -> PreparedIMAPAccount {
+        try await prepareAccount(
             emailAddress: emailAddress,
             displayName: name(displayName, for: emailAddress),
             discovery: discovery,
             password: password
         )
+    }
 
+    /// Stores the account, its settings and its credential, and makes it the
+    /// current account. Leaves no settings or credential behind if the
+    /// credential can't be stored.
+    func save(_ prepared: PreparedIMAPAccount) async throws {
         await configurationStore.setConfiguration(prepared.configuration)
         do {
             try await credentialStore.setCredential(
@@ -437,7 +460,6 @@ public struct IMAPAccountProvisioner: Sendable {
         }
         await accountStore.add(prepared.account)
         await accountStore.setCurrent(prepared.account.id)
-        return prepared.account
     }
 
     /// The name that was typed, or the one the account already has when it signs in again without one.
@@ -539,6 +561,25 @@ public struct IMAPAccountProvisioner: Sendable {
         outgoing: MailServerSettings,
         accessToken: String
     ) async throws -> BrevAccount {
+        let prepared = try prepareOAuthAccount(
+            emailAddress: emailAddress,
+            displayName: displayName,
+            incoming: incoming,
+            outgoing: outgoing,
+            accessToken: accessToken
+        )
+        try await save(prepared)
+        return prepared.account
+    }
+
+    /// Prepares an OAuth2 (XOAUTH2) sign-in without storing anything.
+    func prepareOAuthAccount(
+        emailAddress: String,
+        displayName: String?,
+        incoming: MailServerSettings,
+        outgoing: MailServerSettings,
+        accessToken: String
+    ) throws -> PreparedIMAPAccount {
         let normalizedEmailAddress = try Self.normalizedEmailAddress(emailAddress)
         let credentialEmailAddress = try Self.credentialEmailAddress(emailAddress)
         try Self.validateCredentialSecret(accessToken)
@@ -579,21 +620,11 @@ public struct IMAPAccountProvisioner: Sendable {
             secret: accessToken,
             authentication: .xoauth2
         )
-        await configurationStore.setConfiguration(configuration)
-        do {
-            try await credentialStore.setCredential(credential, for: accountID)
-        } catch {
-            await configurationStore.clearConfiguration(for: accountID)
-            throw error
-        }
-        guard await credentialStore.credential(for: accountID) == credential else {
-            await credentialStore.clearCredential(for: accountID)
-            await configurationStore.clearConfiguration(for: accountID)
-            throw IMAPAccountProvisioningError.credentialStorageUnavailable
-        }
-        await accountStore.add(account)
-        await accountStore.setCurrent(accountID)
-        return account
+        return PreparedIMAPAccount(
+            account: account,
+            configuration: configuration,
+            credential: credential
+        )
     }
 
     public func removeAccount(_ accountID: String) async {
@@ -719,6 +750,30 @@ public struct IMAPAccountProvisioner: Sendable {
             return .appPassword
         }
         return incoming.authentication
+    }
+}
+
+/// The credential of a sign-in that is still being checked. It keeps a token
+/// refreshed during the check out of the credential store until the account is
+/// saved. Later refreshes go straight to the store.
+private actor UnsavedCredential {
+    private(set) var current: MailAccountCredential
+    private var isSaved = false
+
+    init(_ credential: MailAccountCredential) {
+        current = credential
+    }
+
+    /// Returns `false` once the account is saved and the caller must store the credential.
+    func hold(_ credential: MailAccountCredential) -> Bool {
+        guard !isSaved else { return false }
+        current = credential
+        return true
+    }
+
+    func takeForSaving() -> MailAccountCredential {
+        isSaved = true
+        return current
     }
 }
 
@@ -908,33 +963,71 @@ public struct IMAPAccountConnector: Sendable {
     public func provisionAndConnect(
         _ request: IMAPAccountSetupRequest
     ) async throws -> ConnectedAccount {
-        let snapshot = await rollbackSnapshot(forEmailAddress: request.emailAddress)
+        try await checkThenSave(provisioner.prepareSignIn(
+            emailAddress: request.emailAddress,
+            displayName: request.displayName,
+            discovery: request.discovery,
+            password: request.password
+        ))
+    }
+
+    /// Signs in to both mail servers and stores the account only afterwards.
+    ///
+    /// The check can take a long time, and the app can be closed or killed
+    /// while it runs. Nothing is stored until the servers have accepted the
+    /// sign-in, so an interrupted check leaves no account that never worked
+    /// and keeps the working sign-in of an account that signs in again.
+    private func checkThenSave(_ prepared: PreparedIMAPAccount) async throws -> ConnectedAccount {
+        let account = prepared.account
+        let snapshot = await rollbackSnapshot(forEmailAddress: account.emailAddress)
+        let isNewAccount = snapshot.existingAccount == nil
+        if isNewAccount {
+            await clearLocalStores(accountID: account.id)
+        }
+        let unsavedCredential = UnsavedCredential(prepared.credential)
+        // An existing account is checked with a throwaway backend, so its local
+        // data stays untouched until the new sign-in is known to work.
+        let checkedBackend = makeBackend(
+            account: account,
+            configuration: prepared.configuration,
+            credential: prepared.credential,
+            unsavedCredential: unsavedCredential,
+            includeLocalStores: isNewAccount
+        )
         do {
-            let account = try await provisioner.addAccount(
-                emailAddress: request.emailAddress,
-                displayName: request.displayName,
-                discovery: request.discovery,
-                password: request.password
+            try await checkedBackend.connect()
+            try await validateOutgoingServer?(
+                prepared.configuration,
+                unsavedCredential.current
             )
-            if snapshot.existingAccount == nil {
-                await clearLocalStores(accountID: account.id)
+            try Task.checkCancellation()
+        } catch {
+            // An existing account has nothing to undo: none of it was changed.
+            if isNewAccount {
+                await checkedBackend.disconnect()
+                await rollbackProvisioning(snapshot)
             }
-            guard let validatedBackend = try await restore(
-                account,
-                includeLocalStores: snapshot.existingAccount == nil
-            ) else {
+            throw error
+        }
+
+        do {
+            try await provisioner.save(PreparedIMAPAccount(
+                account: account,
+                configuration: prepared.configuration,
+                credential: unsavedCredential.takeForSaving()
+            ))
+            if isNewAccount {
+                return ConnectedAccount(account: account, backend: checkedBackend)
+            }
+            await clearLocalStoresIfMailboxChanged(since: snapshot)
+            guard let backend = try await restore(account) else {
                 throw MailBackendError.notFound(id: account.id)
             }
-            try await validateOutgoingServerIfNeeded(accountID: account.id)
-            if snapshot.existingAccount != nil {
-                await clearLocalStoresIfMailboxChanged(since: snapshot)
-                guard let backend = try await restore(account) else {
-                    throw MailBackendError.notFound(id: account.id)
-                }
-                return ConnectedAccount(account: account, backend: backend)
-            }
-            return ConnectedAccount(account: account, backend: validatedBackend)
+            return ConnectedAccount(account: account, backend: backend)
         } catch {
+            if isNewAccount {
+                await checkedBackend.disconnect()
+            }
             await rollbackProvisioning(snapshot)
             throw error
         }
@@ -979,37 +1072,13 @@ public struct IMAPAccountConnector: Sendable {
     public func provisionAndConnectOAuth(
         _ request: IMAPOAuthSetupRequest
     ) async throws -> ConnectedAccount {
-        let snapshot = await rollbackSnapshot(forEmailAddress: request.emailAddress)
-        do {
-            let account = try await provisioner.addOAuthAccount(
-                emailAddress: request.emailAddress,
-                displayName: request.displayName,
-                incoming: request.incoming,
-                outgoing: request.outgoing,
-                accessToken: request.accessToken
-            )
-            if snapshot.existingAccount == nil {
-                await clearLocalStores(accountID: account.id)
-            }
-            guard let validatedBackend = try await restore(
-                account,
-                includeLocalStores: snapshot.existingAccount == nil
-            ) else {
-                throw MailBackendError.notFound(id: account.id)
-            }
-            try await validateOutgoingServerIfNeeded(accountID: account.id)
-            if snapshot.existingAccount != nil {
-                await clearLocalStoresIfMailboxChanged(since: snapshot)
-                guard let backend = try await restore(account) else {
-                    throw MailBackendError.notFound(id: account.id)
-                }
-                return ConnectedAccount(account: account, backend: backend)
-            }
-            return ConnectedAccount(account: account, backend: validatedBackend)
-        } catch {
-            await rollbackProvisioning(snapshot)
-            throw error
-        }
+        try await checkThenSave(provisioner.prepareOAuthAccount(
+            emailAddress: request.emailAddress,
+            displayName: request.displayName,
+            incoming: request.incoming,
+            outgoing: request.outgoing,
+            accessToken: request.accessToken
+        ))
     }
 
     public func restore(
@@ -1121,6 +1190,7 @@ public struct IMAPAccountConnector: Sendable {
         configuration: IMAPAccountConfiguration,
         credential: MailAccountCredential?,
         credentialLoader: IMAPSMTPBackend.CredentialLoadOperation? = nil,
+        unsavedCredential: UnsavedCredential? = nil,
         includeLocalStores: Bool
     ) -> IMAPSMTPBackend {
         let refreshOAuthCredential: IMAPSMTPBackend.OAuthCredentialRefreshOperation?
@@ -1149,10 +1219,14 @@ public struct IMAPAccountConnector: Sendable {
                     secret: newToken.accessToken,
                     authentication: .xoauth2
                 )
-                try await credentialStore.setCredential(
-                    updated,
-                    for: configuration.credentialID
-                )
+                // A token refreshed during the sign-in check is stored with the
+                // account, once the check has passed.
+                if await unsavedCredential?.hold(updated) != true {
+                    try await credentialStore.setCredential(
+                        updated,
+                        for: configuration.credentialID
+                    )
+                }
                 return updated
             }
         } else {
@@ -1310,23 +1384,6 @@ public struct IMAPAccountConnector: Sendable {
             && previous.incoming.port == current.incoming.port
             && previous.incoming.resolvedUsername(for: previous.emailAddress).lowercased()
             == current.incoming.resolvedUsername(for: current.emailAddress).lowercased()
-    }
-
-    private func validateOutgoingServerIfNeeded(
-        accountID: BrevAccount.ID
-    ) async throws {
-        guard let validateOutgoingServer else { return }
-        guard let configuration = await configurationStore.configuration(
-            for: accountID
-        ) else {
-            throw MailBackendError.notFound(id: accountID)
-        }
-        guard let credential = await credentialStore.credential(
-            for: configuration.credentialID
-        ) else {
-            throw MailBackendError.authenticationRequired
-        }
-        try await validateOutgoingServer(configuration, credential)
     }
 
     private func rollbackSnapshot(

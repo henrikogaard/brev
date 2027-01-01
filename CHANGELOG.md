@@ -134,6 +134,7 @@ All notable changes to Brev are documented here.
 - The Inbox widget uses your theme and account colors, shows clock times and opens the message you tap. It also comes in Lock Screen sizes. With previews off, it says how many messages are unread. Before, it said that you were all caught up.
 - On iPhone and iPad, a slow account no longer holds back new-mail alerts from your other accounts. If iOS stops Brev while it checks for mail, you get the alert the next time Brev checks. Before, that mail was never announced.
 - An expanded notification shows which account the message came to, and the share sheet shows thumbnails and sizes.
+- If Brev closes while it checks the servers of a new IMAP account, the account isn't added until you sign in again. Signing in again to an account keeps the password that works until the new one is accepted. Before, an unchecked account or password was saved, and Brev could wait a long time for it at the next start.
 - All Attachments, Subscriptions, Smart Views and saved searches show cached results at once and say when a list is incomplete.
 - On iPhone and iPad, **Sign In** for an account restored from a backup opens the sign-in for that account, and **Manage Smart Views** opens Smart Views. Before, the first did nothing and the second opened the front page of Settings.
 - On iPad, a message or draft in its own window can use Google Drive.
