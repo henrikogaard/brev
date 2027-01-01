@@ -50,8 +50,8 @@ struct ThemePreferencesTests {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         #expect(ThemePreferences.resolvedForLaunch(prefersDark: false, defaults: defaults).id == BrevTheme.paper.id)
-        #expect(ThemePreferences.resolvedForLaunch(prefersDark: true, defaults: defaults).id == BrevTheme.graphite.id)
-        #expect(ThemePreferences.resolvedForLaunch(prefersDark: true, defaults: defaults).accent.hex == "#91C3FF")
+        #expect(ThemePreferences.resolvedForLaunch(prefersDark: true, defaults: defaults).id == BrevTheme.ash.id)
+        #expect(ThemePreferences.resolvedForLaunch(prefersDark: true, defaults: defaults).accent.hex == "#E2D4BE")
         #expect(ThemePreferences.followsSystemAppearance(defaults: defaults))
 
         ThemePreferences.save(.tokyoNight, defaults: defaults)

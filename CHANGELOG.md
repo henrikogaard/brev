@@ -16,6 +16,7 @@ All notable changes to Brev are documented here.
 ### Highlights
 
 - **Keep your place in long inboxes.** Brev keeps a smaller set of rows on screen as older mail loads and restores the visible message when new mail arrives. Cleanup of older offline mail includes accounts that finish loading later or need a retry. Deleting a message or collapsing a date far down the list no longer sends you back to the newest mail. The unified inbox reuses the same sorted list for reading and navigation.
+- **Dark mode starts in gray.** Brev uses Ash, a neutral gray, in dark mode instead of Graphite with its blue buttons. Light mode is still Paper. If you have saved a choice in Appearance, it stays. In Ash, the selected message is also easier to see when focus moves to another pane.
 - **Paper and Graphite** now pair a blue action color with distinct navigation and reading surfaces. Selected rows keep a visible highlight when focus moves, and compact lists have larger text. On iPad, the mailbox heading uses the same contrast as on iPhone and adapts to the column width at larger text sizes.
 
 - **Calendar, Contacts and Tasks live in the main window.** Switch between them and Mail with four buttons. Edit one date of a repeating event or the whole series, work offline, and choose read-only or editing for each service.
