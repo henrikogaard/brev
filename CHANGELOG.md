@@ -132,6 +132,10 @@ All notable changes to Brev are documented here.
 - Home on iPhone and iPad and Today on Mac gather replies, events and tasks. Before, Today left out events after the fourth one. Cleaning up shows who the mail is from first, and Triage on iPhone has four large buttons. The weekday and the date at the top are in the same typeface.
 - The Inbox widget uses your theme and account colors, shows clock times and opens the message you tap. It also comes in Lock Screen sizes. With previews off, it says how many messages are unread. Before, it said that you were all caught up.
 - On iPhone and iPad, a slow account no longer holds back new-mail alerts from your other accounts. If iOS stops Brev while it checks for mail, you get the alert the next time Brev checks. Before, that mail was never announced.
+- New mail from a VIP gives an alert also when much other mail arrives at the same time. Before, Brev looked only at a few of the messages and could miss it.
+- Swiping away a new-mail alert no longer opens the message. Tapping an alert while Brev is closed opens the message it is about.
+- On iPhone and iPad, Settings → Notifications says when Background App Refresh or Low Power Mode keeps Brev from alerting you while it is closed. Sign-in code alerts can show during a Focus that allows time-sensitive notifications.
+- The notification settings link that the system shows for Brev opens Settings → Notifications in Brev.
 - An expanded notification shows which account the message came to, and the share sheet shows thumbnails and sizes.
 - All Attachments, Subscriptions, Smart Views and saved searches show cached results at once and say when a list is incomplete.
 - On iPhone and iPad, **Sign In** for an account restored from a backup opens the sign-in for that account, and **Manage Smart Views** opens Smart Views. Before, the first did nothing and the second opened the front page of Settings.

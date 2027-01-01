@@ -24,26 +24,32 @@ struct NotificationSection: View {
     @State private var signInCodes: SignInCodeSettings
     /// Unknown until it has been read, so the page never opens on a warning it takes back.
     @State private var authorizationStatus: BrevSettingsNotificationAuthStatus?
+    @State private var backgroundMail = BackgroundMailStatus.available
     @State private var isRequestingAuthorization = false
     @State private var testResult: TestResult?
 
     private let settingsStore: SettingsPersistenceStore
     private let accounts: [BrevAccount]
     private let authorizationStatusProvider: () async -> BrevSettingsNotificationAuthStatus
+    private let backgroundMailProvider: @MainActor () -> BackgroundMailStatus
 
-    /// - Parameter authorizationStatus: Reads the system permission; tests inject a fixed status
-    ///   because the notification center is unavailable in a test host.
+    /// - Parameters:
+    ///   - authorizationStatus: Reads the system permission; tests inject a fixed status
+    ///     because the notification center is unavailable in a test host.
+    ///   - backgroundMail: Reads whether Brev may check for mail while it is closed.
     init(
         settingsStore: SettingsPersistenceStore = .standard,
         accounts: [BrevAccount] = [],
         authorizationStatus: @escaping () async -> BrevSettingsNotificationAuthStatus = {
             let systemSettings = await UNUserNotificationCenter.current().notificationSettings()
             return BrevSettingsNotificationAuthStatus.map(systemSettings.authorizationStatus)
-        }
+        },
+        backgroundMail: @escaping @MainActor () -> BackgroundMailStatus = { .current }
     ) {
         self.settingsStore = settingsStore
         self.accounts = accounts
         authorizationStatusProvider = authorizationStatus
+        backgroundMailProvider = backgroundMail
         _settings = StoredSettings(settingsStore)
         _signInCodes = State(initialValue: SignInCodeSettings.load(from: settingsStore.defaults))
     }
@@ -109,7 +115,10 @@ struct NotificationSection: View {
                     }
                 }
             )
-            if settings.notificationsEnabled { permission }
+            if settings.notificationsEnabled {
+                permission
+                if canAlert { backgroundStatus }
+            }
             #if os(macOS)
             SettingsToggleRow(
                 title: Self.panelTitle,
@@ -328,6 +337,22 @@ struct NotificationSection: View {
         }
     }
 
+    /// Alerts are allowed, but iOS keeps Brev from finding new mail while it is closed.
+    @ViewBuilder
+    private var backgroundStatus: some View {
+        if let message = NotificationPanePresentation.backgroundMessage(for: backgroundMail) {
+            let canOpen = backgroundMail == .off
+            BrevInlineStatus(
+                message: message,
+                tone: canOpen ? .warning : .info,
+                actionTitle: canOpen ? SystemSettingsPage.openTitle : nil,
+                onAction: canOpen ? { SystemSettingsPage.app.open() } : nil,
+                lineLimit: nil
+            )
+            .settingsStatusPlacement()
+        }
+    }
+
     @ViewBuilder
     private var testStatus: some View {
         switch testResult {
@@ -348,9 +373,10 @@ struct NotificationSection: View {
         }
     }
 
-    private var canSendTest: Bool {
-        settings.notificationsEnabled
-            && (authorizationStatus.map { $0 != .notDetermined && $0 != .denied } ?? false)
+    private var canSendTest: Bool { settings.notificationsEnabled && canAlert }
+
+    private var canAlert: Bool {
+        authorizationStatus.map { $0 != .notDetermined && $0 != .denied } ?? false
     }
 
     private func requestAuthorization() async {
@@ -367,6 +393,7 @@ struct NotificationSection: View {
     }
 
     private func refreshAuthorizationStatus() async {
+        backgroundMail = backgroundMailProvider()
         authorizationStatus = await authorizationStatusProvider()
     }
 

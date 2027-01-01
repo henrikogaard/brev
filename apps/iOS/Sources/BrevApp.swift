@@ -240,6 +240,9 @@ struct BrevApp: App {
                     canRetrySessionRestore: session.canRetrySessionRestore
                 )
                 session.installNotificationActionHandlers(on: appDelegate.notificationDelegate)
+                appDelegate.notificationDelegate.onOpenSettings = {
+                    Task { @MainActor in openOrganizerSettings(.notifications) }
+                }
                 session.attachNetworkMonitor(networkMonitor)
                 BrevIOSAppDelegate.currentBackends = session.visibleBackends
                 if session.visibleBackends.isEmpty {

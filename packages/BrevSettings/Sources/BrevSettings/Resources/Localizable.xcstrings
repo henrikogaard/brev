@@ -2322,6 +2322,23 @@
         }
       }
     },
+    "Background App Refresh is off, so you get no alerts while Brev is closed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Background App Refresh is off, so you get no alerts while Brev is closed."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bakgrunnsoppdatering er av, så du får ingen varsler når Brev er lukket."
+          }
+        }
+      }
+    },
     "Background effect" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7261,6 +7278,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ser på navnene på vedlegg på denne enheten, ikke inni dem."
+          }
+        }
+      }
+    },
+    "Low Power Mode is on, so you may get no alerts while Brev is closed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Low Power Mode is on, so you may get no alerts while Brev is closed."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strømsparingsmodus er på, så det kan hende du ikke får varsler når Brev er lukket."
           }
         }
       }
@@ -13339,6 +13373,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Denne kopien kan ikke oppdatere seg selv. «Sjekk nå» spør api.github.com om den nyeste versjonen og installerer ingenting."
+          }
+        }
+      }
+    },
+    "This device doesn't allow Background App Refresh, so you get no alerts while Brev is closed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This device doesn't allow Background App Refresh, so you get no alerts while Brev is closed."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne enheten tillater ikke bakgrunnsoppdatering, så du får ingen varsler når Brev er lukket."
           }
         }
       }

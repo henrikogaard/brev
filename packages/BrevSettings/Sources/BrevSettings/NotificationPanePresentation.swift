@@ -29,4 +29,21 @@ enum NotificationPanePresentation {
             nil
         }
     }
+
+    /// Nil while iOS lets Brev check for mail when it is closed.
+    static func backgroundMessage(for status: BackgroundMailStatus) -> String? {
+        switch status {
+        case .available:
+            nil
+        case .lowPowerMode:
+            String(localized: "Low Power Mode is on, so you may get no alerts while Brev is closed.", bundle: .module)
+        case .off:
+            String(localized: "Background App Refresh is off, so you get no alerts while Brev is closed.", bundle: .module)
+        case .restricted:
+            String(
+                localized: "This device doesn't allow Background App Refresh, so you get no alerts while Brev is closed.",
+                bundle: .module
+            )
+        }
+    }
 }

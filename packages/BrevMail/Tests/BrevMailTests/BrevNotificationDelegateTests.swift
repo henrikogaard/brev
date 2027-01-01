@@ -12,7 +12,9 @@
 
 import BrevBackend
 @testable import BrevMail
+import os
 import Testing
+import UserNotifications
 
 @Suite("BrevNotificationDelegate")
 struct BrevNotificationDelegateTests {
@@ -84,6 +86,50 @@ struct BrevNotificationDelegateTests {
         #expect(delegate.pendingArchiveCount == 0)
         #expect(await recorder.markedRead == [markReadRoute])
         #expect(await recorder.archived == [archiveRoute])
+    }
+
+    private static let route = NotificationMailRoute(accountID: "acct-1", folderID: "inbox", messageID: "msg-1")
+
+    @Test("only a tap on the alert opens its message, and swiping it away does not", arguments: [
+        (UNNotificationDefaultActionIdentifier, true),
+        (UNNotificationDismissActionIdentifier, false),
+        ("unknown", false),
+    ])
+    func onlyTapOpensMessage(actionIdentifier: String, opens: Bool) {
+        let delegate = BrevNotificationDelegate()
+        var opened: [NotificationMailRoute] = []
+        var completions = 0
+        delegate.onOpen = { opened.append($0) }
+        delegate.handleResponse(actionIdentifier: actionIdentifier, userText: nil, route: Self.route) { completions += 1 }
+        #expect(opened == (opens ? [Self.route] : []))
+        #expect(completions == 1)
+    }
+
+    @Test("a tap that launches Brev opens its message once the mail window is ready")
+    func coldLaunchTapWaitsForHandler() {
+        let delegate = BrevNotificationDelegate()
+        var opened: [NotificationMailRoute] = []
+        delegate.handleResponse(
+            actionIdentifier: UNNotificationDefaultActionIdentifier, userText: nil, route: Self.route
+        ) {}
+        delegate.onOpen = { opened.append($0) }
+        #expect(opened == [Self.route])
+        // A window that opens later must not open the message again.
+        delegate.onOpen = { opened.append($0) }
+        #expect(opened == [Self.route])
+    }
+
+    @Test("the settings link in the system opens Brev's settings, also when it launches Brev")
+    func settingsLinkOpensSettings() {
+        let delegate = BrevNotificationDelegate()
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        delegate.handleOpenSettings()
+        delegate.onOpenSettings = { count.withLock { $0 += 1 } }
+        #expect(count.withLock { $0 } == 1)
+        delegate.onOpenSettings = { count.withLock { $0 += 1 } }
+        #expect(count.withLock { $0 } == 1)
+        delegate.handleOpenSettings()
+        #expect(count.withLock { $0 } == 2)
     }
 }
 

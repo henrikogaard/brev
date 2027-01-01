@@ -103,6 +103,51 @@ enum NewMailNotificationPolicy {
         }
     }
 
+    /// Headers read at most to choose which live arrivals get an alert.
+    static let maxLiveArrivalLookups = 100
+
+    /// The one message an open mail window alerts for when mail arrives: the
+    /// first VIP message, or else the first that may alert at all.
+    static func windowAlert(
+        messageIDs: [String],
+        folderID: String,
+        inboxFolderID: String?,
+        filter: NotificationAlertFilter,
+        sourceID: MailSourceID?,
+        vipSettings: VIPSenderSettings,
+        header: (String) async -> MessageHeader?
+    ) async -> (messageID: String, preview: MessageHeader?)? {
+        var first: (messageID: String, preview: MessageHeader?)?
+        for messageID in messageIDs.prefix(maxLiveArrivalLookups) {
+            let preview = await header(messageID)
+            guard isEligibleLiveArrival(folderID: folderID, inboxFolderID: inboxFolderID, preview: preview),
+                  matchesAlertFilter(filter, header: preview, sourceID: sourceID, vipSettings: vipSettings)
+            else { continue }
+            if let preview, vipSettings.isVIP(email: preview.from.email) { return (messageID, preview) }
+            if first == nil { first = (messageID, preview) }
+            if vipSettings.senders.isEmpty { break }
+        }
+        return first
+    }
+
+    /// The mail of one check that gets an alert, in the given order. Every VIP
+    /// message does. Other mail fills what is left of `limit`, so a busy inbox
+    /// does not flood the screen.
+    static func alertSelection<Candidate>(
+        from candidates: [Candidate],
+        limit: Int,
+        isVIP: (Candidate) -> Bool
+    ) -> [Candidate] {
+        let vipFlags = candidates.map(isVIP)
+        var othersLeft = max(0, limit - vipFlags.count { $0 })
+        return zip(candidates, vipFlags).compactMap { candidate, isVIP in
+            guard !isVIP else { return candidate }
+            guard othersLeft > 0 else { return nil }
+            othersLeft -= 1
+            return candidate
+        }
+    }
+
     static func decision(
         settings: NotificationSettings,
         accountID: String,

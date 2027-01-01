@@ -116,14 +116,14 @@ public final class BrevLocalNotificationCenter {
             actions: [markRead, archive],
             intentIdentifiers: [],
             hiddenPreviewsBodyPlaceholder: String(localized: "New mail", bundle: .module),
-            options: [.customDismissAction]
+            options: []
         )
         let replyCategory = UNNotificationCategory(
             identifier: Self.newMailReplyCategoryIdentifier,
             actions: [markRead, archive, reply],
             intentIdentifiers: [],
             hiddenPreviewsBodyPlaceholder: String(localized: "New mail", bundle: .module),
-            options: [.customDismissAction]
+            options: []
         )
         center.setNotificationCategories([
             category,

@@ -107,7 +107,7 @@ public enum SignInCodeNotificationPolicy {
             actions: [makeCopyCodeAction()],
             intentIdentifiers: [],
             hiddenPreviewsBodyPlaceholder: String(localized: "Sign-in code", bundle: .module),
-            options: [.customDismissAction]
+            options: []
         )
     }
 
@@ -118,7 +118,7 @@ public enum SignInCodeNotificationPolicy {
             actions: [makeOpenLinkAction()],
             intentIdentifiers: [],
             hiddenPreviewsBodyPlaceholder: String(localized: "Sign-in link", bundle: .module),
-            options: [.customDismissAction]
+            options: []
         )
     }
 
