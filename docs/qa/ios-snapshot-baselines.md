@@ -155,6 +155,26 @@ GitHub, so take its reference from the job's `.actual.png`. Both comparisons fai
 when a listed suite runs no tests, so neither job can report success for
 comparing nothing.
 
+## Privacy wording on macOS, 1 January 2027
+
+For [#556](https://github.com/henrikogaard/brev/pull/556), we reviewed the
+[macOS 27 comparison](https://github.com/henrikogaard/brev/actions/runs/53139759791/job/164570702339)
+at `dd96aad75` with Xcode 27.2 and English (US). The 15 Settings references
+come from that job's actual images. The explanations fit and the selected
+assistant, switches, accounts and action order stay the same.
+
+- Five AI pages grow by 68 pixels to explain setup, writing samples and chat
+  context. The chat note now sits next to what AI can see. The neutral
+  “Installed” label follows [#546](https://github.com/henrikogaard/brev/pull/546).
+- Three Memory pages and Storage grow by 15 pixels for the extra line
+  about saved facts or access to indexed attachment excerpts.
+- Both external app views and four Privacy Choices views keep their size.
+  The copy explains mail permissions, calendar access and image exceptions.
+
+The two JMAP setup pictures and the light server setup picture also differed.
+The fields shifted vertically by one to four pixels. Their labels and controls
+were unchanged. We kept all three Mail references.
+
 ## Explicitly deferred suites
 
 These tests remain in the source tree and are probed separately or require a
