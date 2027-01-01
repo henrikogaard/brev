@@ -59,6 +59,7 @@ struct SettingsSidebar: View {
                 placement: .sidebar,
                 prompt: String(localized: "Search Settings", bundle: .module)
             )
+            .brevSearchHint()
             .settingsScrollEdgeChrome()
         #endif
     }

@@ -218,6 +218,7 @@ struct AddAssistantSheet: View {
         }
         .settingsFormChrome()
         .searchable(text: $query, prompt: Self.searchTitle)
+        .brevSearchHint()
         .navigationTitle(Self.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

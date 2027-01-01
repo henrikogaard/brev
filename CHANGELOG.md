@@ -117,6 +117,7 @@ All notable changes to Brev are documented here.
 - On iPhone, you can select messages in search results and then choose Select All or Cancel. Before, both were hidden during a search.
 - On iPhone and iPad, **More** in a message's swipe actions opens at that message.
 - On iPhone and iPad, a search says how many results it found above the first one. On iPhone, the choice between one mailbox and all mailboxes sits right above the search field.
+- On iPhone and iPad, the hint in an empty search field is easier to read. It now has the theme's own text color instead of a pale gray.
 - On iPhone and iPad, the accent marks the main button of a page, such as New Message, Save, Done or a filter that is on. The other buttons at the top and bottom have the color of the text. Today, Flagged and VIP no longer make the filter button look switched on.
 - An empty folder says what belongs in it.
 - On iPad, the buttons for Mail, Calendar, Contacts and Tasks stay behind the keyboard while you write. With the iPad on its side, they stand under the left column. A message in a window of its own has one toolbar and one title. The sidebar closes when you choose a mailbox with the iPad upright. Undo appears in the message column instead of over the list, and the menu of an open message is as short as on iPhone.

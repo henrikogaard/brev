@@ -200,6 +200,7 @@ struct TimeZoneList: View {
             placement: .navigationBarDrawer(displayMode: .always),
             prompt: Text("Search for a city", bundle: .module)
         )
+        .brevSearchHint()
         .overlay {
             if !choices.isEmpty, matching.isEmpty { ContentUnavailableView.search(text: query) }
         }
