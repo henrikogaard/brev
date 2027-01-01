@@ -331,6 +331,27 @@ final class MailWalkthroughUITests: XCTestCase {
         XCTAssertTrue(addRule.exists, "Settings closed")
     }
 
+    /// Without the address, the sheet asks for a password and can't go further.
+    func testRestoredAccountSignInKnowsItsAddress() throws {
+        let address = "restored@example.org"
+        let pending = """
+        [{"account":{"id":"imap-smtp:\(address)","displayName":"Restored Person","emailAddress":"\(address)",\
+        "backendIdentifier":"imap-smtp","backendDisplayName":"IMAP/SMTP"}}]
+        """
+        let data = pending.utf8.map { String(format: "%02x", $0) }.joined()
+        try openSettings(page: "Accounts", arguments: ["-backup.pendingRestoredAccounts", "<\(data)>"])
+        let signIn = app.buttons["Sign In"].firstMatch
+        for _ in 0 ..< 5 where !signIn.exists || !signIn.isHittable {
+            app.swipeUp(velocity: .slow)
+        }
+        signIn.tap()
+        // Nothing is found for this domain, so the sheet goes on to the server settings.
+        let knownAddress = app.textFields.matching(NSPredicate(format: "label == 'Email address' AND value == %@", address))
+        XCTAssertTrue(knownAddress.firstMatch.waitForExistence(timeout: 30), "The sign-in does not know the address")
+        XCTAssertTrue(app.buttons["Update Password"].firstMatch.exists, "Sign In starts a new account")
+        try capture("restored-account-sign-in")
+    }
+
     /// Forms are pages in Settings on iPhone, because a sheet on top of Settings closed it.
     func testTemplateFormIsAPageInSettings() throws {
         try openSettings(page: "Writing")

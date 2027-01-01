@@ -46,6 +46,7 @@
 		A73147BC7BF7CD9687F737CB /* BrevTap.wav in Resources */ = {isa = PBXBuildFile; fileRef = DDE20FC31C64B14EFFA9B251 /* BrevTap.wav */; };
 		A837F3710A9902F0D5357D65 /* BrevAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83F0C7EECBA2A83982634351 /* BrevAppIntents.swift */; };
 		B83BC6C731F1584C4D2435D2 /* BrevShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5ECBA4DE24AA203E58BBEB53 /* BrevShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C3DA77365909854175424E57 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 872BB194AAB7BBB76D2B2880 /* PrivacyInfo.xcprivacy */; };
 		C6F98F8E43286F2A18A8E1DA /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E1A991BCC8873E581D0CE28 /* ShareViewController.swift */; };
 		D168CFA7B2F160033DC6D73B /* TuistAssets+BrevIOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4884F3A5FFB9C3685A65317E /* TuistAssets+BrevIOS.swift */; };
 		D87B05AA347C5660541DDDB7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 28F5F05C3FA5A7BF5EAB7787 /* Assets.xcassets */; };
@@ -201,6 +202,7 @@
 		81713220D56445E2F44C26CF /* TuistBundle+BrevShareExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TuistBundle+BrevShareExtension.swift"; sourceTree = "<group>"; };
 		83A4C89C13C723AFE86E57E7 /* BrevAI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevAI; path = ../../packages/BrevAI; sourceTree = "<group>"; };
 		83F0C7EECBA2A83982634351 /* BrevAppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrevAppIntents.swift; sourceTree = "<group>"; };
+		872BB194AAB7BBB76D2B2880 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		881D14A192E42292A4772B0F /* BrevMicrosoftGraph */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevMicrosoftGraph; path = ../../packages/BrevMicrosoftGraph; sourceTree = "<group>"; };
 		89123FA46611EC9E3C3B1012 /* BrevPlugins */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevPlugins; path = ../../packages/BrevPlugins; sourceTree = "<group>"; };
 		951FE30FC8262E51C6BB1D5F /* OneShotBGCompletionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OneShotBGCompletionTests.swift; sourceTree = "<group>"; };
@@ -485,6 +487,7 @@
 			isa = PBXGroup;
 			children = (
 				F9D32B7AF5A8CA2C3491139F /* Localizable.xcstrings */,
+				872BB194AAB7BBB76D2B2880 /* PrivacyInfo.xcprivacy */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -761,6 +764,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				97E8B9A73CE3C49104E9E480 /* Localizable.xcstrings in Resources */,
+				C3DA77365909854175424E57 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
