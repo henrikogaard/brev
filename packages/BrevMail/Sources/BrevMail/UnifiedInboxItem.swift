@@ -57,6 +57,14 @@ struct UnifiedInboxMutationGroup {
     var headers: [MessageHeader] { items.map(\.header) }
     var messageIDs: [MessageHeader.ID] { items.map(\.header.id) }
 
+    /// The part of the group with these messages, or `nil` when it has none of them.
+    func containing(only messageIDs: some Sequence<MessageHeader.ID>) -> Self? {
+        let kept = Set(messageIDs)
+        var copy = self
+        copy.items = items.filter { kept.contains($0.header.id) }
+        return copy.items.isEmpty ? nil : copy
+    }
+
     func event(removing: Bool) -> MailEvent {
         removing
             ? .messagesRemoved(folderID: folder.id, messageIDs: messageIDs)

@@ -388,7 +388,7 @@ struct IOSNativeAcceptanceHostedTests {
                 autoScrollsToExpandedMessage: false,
                 dateTextProvider: { _ in "10:38" }
             )
-            .defaultAppStorage(defaults)
+            .brevPreferenceStore(defaults)
         }
     }
 

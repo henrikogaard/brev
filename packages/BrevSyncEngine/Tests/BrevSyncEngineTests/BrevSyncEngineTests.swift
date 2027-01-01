@@ -762,6 +762,64 @@ final class BrevSyncEngineTests: XCTestCase {
         XCTAssertEqual(metrics?.syncedFolderCount, 1)
     }
 
+    func testMetricsCountRowsAgainOnlyAfterAWrite() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-test-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try SQLiteSyncStore(databaseURL: url)
+        let engine = BrevSyncEngine(store: store)
+        let account = testAccount(id: "acc")
+
+        for uid in 1 ... 3 {
+            await engine.storeHeaders([testHeader(uid: uid)], account: account)
+            let passes = store.metricsCountPasses
+            for _ in 0 ..< 3 {
+                XCTAssertEqual(store.metrics(accountID: "acc")?.indexedHeaderCount, uid)
+                XCTAssertEqual(store.metrics(accountID: "acc")?.searchDocumentCount, uid)
+            }
+            XCTAssertEqual(store.metricsCountPasses, passes + 1)
+        }
+        await engine.storeRawMessage(Data("Subject: A\r\n\r\nBody".utf8), for: "INBOX:1", account: account)
+        XCTAssertEqual(store.metrics(accountID: "acc")?.cachedBodyCount, 1)
+        XCTAssertEqual(store.metrics(accountID: "other")?.indexedHeaderCount, 0)
+        await engine.deleteMessages(["INBOX:1", "INBOX:2"], account: account)
+        XCTAssertEqual(store.metrics(accountID: "acc")?.indexedHeaderCount, 1)
+        XCTAssertEqual(store.metrics(accountID: "acc")?.cachedBodyCount, 0)
+    }
+
+    func testCachedMessageHeadersReadsOneFolderFromTheIndex() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-test-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let engine = try BrevSyncEngine(databaseURL: url)
+        let account = testAccount(id: "acc")
+        await engine.storeHeaders(
+            (1 ... 600).map { testHeader(uid: $0) } + [testHeader(uid: 1, folderID: "Archive")], account: account
+        )
+        let server = MailServerSettings(
+            kind: .imap, host: "imap.example.org", port: 993, tlsMode: .implicit, authentication: .password
+        )
+        let backend = IMAPSMTPBackend(
+            account: account,
+            configuration: IMAPAccountConfiguration(
+                accountID: account.id, emailAddress: account.emailAddress, displayName: account.displayName,
+                incoming: server, outgoing: server, credentialID: account.id
+            ),
+            credential: MailAccountCredential(
+                incomingUsername: "person", outgoingUsername: "person", secret: "secret", authentication: .password
+            ),
+            listFolders: { _, _ in [] },
+            headerCache: InMemoryIMAPMailboxHeaderCache(),
+            localSearchIndex: engine
+        )
+
+        let wanted = (1 ... 601).map { "INBOX:\($0)" }
+        let headers = await backend.cachedMessageHeaders(messageIDs: wanted + ["INBOX:1", "Archive:1"], folderID: "INBOX")
+
+        XCTAssertEqual(Set(headers.keys), Set(wanted.dropLast()))
+        XCTAssertEqual(headers["INBOX:42"]?.subject, "Subject 42")
+    }
+
     func testStoreHeadersMarksFoldersCachedForSQLiteLocalIndexPaging() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("brev-test-\(UUID().uuidString).sqlite")

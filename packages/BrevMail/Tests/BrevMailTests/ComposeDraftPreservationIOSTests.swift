@@ -12,6 +12,7 @@
 
 #if os(iOS)
 @testable import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import SwiftUI
 import Testing
@@ -805,7 +806,7 @@ struct ComposeDraftPreservationIOSTests {
             )
             view.inspection = { [weak self] in self?.mounted = $0 }
             let size = CGSize(width: 390, height: 740)
-            let root = view.defaultAppStorage(defaults)
+            let root = view.brevPreferenceStore(defaults)
             makeRoot = { AnyView(root.environment(\.scenePhase, $0)) }
             let controller = UIHostingController(rootView: makeRoot(.active))
             let uiWindow = UIWindow(frame: CGRect(origin: .zero, size: size))

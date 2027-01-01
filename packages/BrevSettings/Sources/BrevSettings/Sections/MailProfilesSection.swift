@@ -18,7 +18,7 @@ import SwiftUI
 /// The profiles a person has made. Each shows a chosen set of mailboxes in the
 /// mailbox list and All Inboxes.
 struct MailProfilesSection: View {
-    @AppStorage(MailProfileStorage.storageKey) private var storedProfiles = ""
+    @BrevPreference(MailProfileStorage.storageKey) private var storedProfiles = ""
     @State private var editing: MailProfile?
 
     private let mailboxes: [SettingsMailbox]
@@ -27,7 +27,7 @@ struct MailProfilesSection: View {
     init(mailboxes: [SettingsMailbox], hasAccounts: Bool, settingsStore: SettingsPersistenceStore = .standard) {
         self.mailboxes = mailboxes
         self.hasAccounts = hasAccounts
-        _storedProfiles = AppStorage(wrappedValue: "", MailProfileStorage.storageKey, store: settingsStore.defaults)
+        _storedProfiles = BrevPreference(wrappedValue: "", MailProfileStorage.storageKey, store: settingsStore.defaults)
     }
 
     static let newTitle = String(localized: "newProfile.action", defaultValue: "New Profile…", bundle: .module)

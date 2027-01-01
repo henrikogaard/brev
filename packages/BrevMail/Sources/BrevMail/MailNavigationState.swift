@@ -1290,6 +1290,11 @@ public final class MailNavigationState {
         adjacentHeaderID(offset: 1)
     }
 
+    /// The loaded header with this ID, or `nil` when it is not loaded.
+    func loadedHeader(_ id: MessageHeader.ID?) -> MessageHeader? {
+        id.flatMap(currentFolderIndex(of:)).map { currentFolderHeaders[$0] }
+    }
+
     private func adjacentHeaderID(offset: Int) -> MessageHeader.ID? {
         guard let selected = selectedMessageID,
               let index = currentFolderIndex(of: selected)

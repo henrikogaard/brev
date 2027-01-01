@@ -110,7 +110,7 @@ struct WaitingAndFollowUpSnapshotTests {
         .environment(\.colorScheme, theme.mode.colorScheme)
         .environment(\.locale, Locale(identifier: "en_US"))
         .transaction { $0.animation = nil }
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
 
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)

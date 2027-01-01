@@ -58,9 +58,12 @@ final class SQLiteAvatarCache: AvatarCacheStoring, @unchecked Sendable {
 
     private let lock = NSLock()
     private let database: OpaquePointer?
-    private var lastExpiredRowPruneAt = Date.distantPast
+    private let maximumByteCount: Int
+    private var lastPruneAt = Date.distantPast
 
-    init(databaseURL: URL) throws {
+    /// - Parameter maximumByteCount: Size that pruning brings the database back to. The oldest avatars go first.
+    init(databaseURL: URL, maximumByteCount: Int = 64 * 1024 * 1024) throws {
+        self.maximumByteCount = maximumByteCount
         try FileManager.default.createDirectory(
             at: databaseURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -77,8 +80,11 @@ final class SQLiteAvatarCache: AvatarCacheStoring, @unchecked Sendable {
         self.database = database
         sqlite3_busy_timeout(database, 3000)
         try execute("PRAGMA journal_mode = WAL;")
+        // Everything here can be fetched again, so a commit need not wait for the disk.
+        try execute("PRAGMA synchronous = NORMAL;")
         try execute(Self.createTableSQL)
         try migrateLegacySchemaIfNeeded()
+        try execute(Self.createIndexesSQL)
     }
 
     deinit {
@@ -102,7 +108,7 @@ final class SQLiteAvatarCache: AvatarCacheStoring, @unchecked Sendable {
     ) async -> ResolvedAvatar? {
         lock.withLock {
             guard let database else { return nil }
-            pruneExpiredRowsIfNeeded(now: now)
+            pruneIfNeeded(now: now)
             var statement: OpaquePointer?
             guard sqlite3_prepare_v2(database, Self.selectSQL, -1, &statement, nil) == SQLITE_OK else {
                 return nil
@@ -146,7 +152,7 @@ final class SQLiteAvatarCache: AvatarCacheStoring, @unchecked Sendable {
     ) async {
         lock.withLock {
             guard let database else { return }
-            pruneExpiredRowsIfNeeded(now: now)
+            pruneIfNeeded(now: now)
             var statement: OpaquePointer?
             guard sqlite3_prepare_v2(database, Self.upsertSQL, -1, &statement, nil) == SQLITE_OK else {
                 return
@@ -228,10 +234,11 @@ final class SQLiteAvatarCache: AvatarCacheStoring, @unchecked Sendable {
     }
 
     /// Keep old senders from accumulating forever when they are not resolved
-    /// again. Pruning is throttled because avatar rows are read once per
-    /// visible sender during list rendering.
-    private func pruneExpiredRowsIfNeeded(now: Date) {
-        guard now.timeIntervalSince(lastExpiredRowPruneAt) >= 300,
+    /// again, and the database from growing without a limit when they are.
+    /// Pruning is throttled because avatar rows are read once per visible
+    /// sender during list rendering.
+    private func pruneIfNeeded(now: Date) {
+        guard now.timeIntervalSince(lastPruneAt) >= 300,
               let database else {
             return
         }
@@ -242,7 +249,33 @@ final class SQLiteAvatarCache: AvatarCacheStoring, @unchecked Sendable {
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_int64(statement, 1, Int64(now.timeIntervalSince1970.rounded(.down)))
         _ = sqlite3_step(statement)
-        lastExpiredRowPruneAt = now
+        lastPruneAt = now
+        evictOldestRowsIfNeeded()
+    }
+
+    private func evictOldestRowsIfNeeded() {
+        guard let database else { return }
+        while let byteCount = usedByteCount(), byteCount > maximumByteCount {
+            guard (try? execute(Self.deleteOldestSQL)) != nil, sqlite3_changes(database) > 0 else { return }
+        }
+    }
+
+    /// Bytes in use, without the free pages that later avatars fill again. SQLite keeps both counts,
+    /// so no rows are read.
+    private func usedByteCount() -> Int? {
+        guard let pages = pragmaValue("page_count"),
+              let freePages = pragmaValue("freelist_count"),
+              let pageSize = pragmaValue("page_size") else { return nil }
+        return (pages - freePages) * pageSize
+    }
+
+    private func pragmaValue(_ name: String) -> Int? {
+        guard let database else { return nil }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, "PRAGMA \(name);", -1, &statement, nil) == SQLITE_OK else { return nil }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        return Int(sqlite3_column_int64(statement, 0))
     }
 
     private func bind(_ value: String, to statement: OpaquePointer?, at index: Int32) {
@@ -281,6 +314,12 @@ final class SQLiteAvatarCache: AvatarCacheStoring, @unchecked Sendable {
     );
     """
 
+    /// The dates are stored after the image, so finding old rows without an index reads every image.
+    private static let createIndexesSQL = """
+    CREATE INDEX IF NOT EXISTS sender_avatar_expires_at ON sender_avatar (expires_at);
+    CREATE INDEX IF NOT EXISTS sender_avatar_fetched_at ON sender_avatar (fetched_at);
+    """
+
     private static let copyLegacyRowsSQL = """
     INSERT INTO sender_avatar (email, preference_key, source, image_data, fetched_at, expires_at)
     SELECT email, preference_key, source, image_data, fetched_at, expires_at
@@ -312,6 +351,11 @@ final class SQLiteAvatarCache: AvatarCacheStoring, @unchecked Sendable {
     private static let deleteExpiredSQL = """
     DELETE FROM sender_avatar
     WHERE expires_at <= ?;
+    """
+
+    private static let deleteOldestSQL = """
+    DELETE FROM sender_avatar
+    WHERE rowid IN (SELECT rowid FROM sender_avatar ORDER BY fetched_at LIMIT 64);
     """
 
     private static let clearSQL = "DELETE FROM sender_avatar;"

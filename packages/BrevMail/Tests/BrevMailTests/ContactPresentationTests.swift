@@ -227,4 +227,35 @@ struct ContactPresentationTests {
         let contact = Self.contact(displayName: "André")
         #expect(ContactPresentation.matches(contact, query: "andre"))
     }
+
+    @Test("the stored search text matches exactly like a direct comparison of the fields")
+    func storedSearchTextMatches() {
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        let names = [
+            "André Nuñez", "Andre\u{301} Nun\u{303}ez", "Søren Øgård", "Straße STRASSE", "İstanbul ıI", "李雷",
+            "👩‍👩‍👧 Family", "e\u{301}\u{323}", "1\u{FE0F}\u{20E3}", "ﬁn", "Plain",
+        ]
+        let contacts = names.map {
+            Self.contact(
+                displayName: $0, organization: "Ogard Labs",
+                emails: [PIMContactField(value: "Name@Example.com")],
+                phones: [PIMContactField(value: "+47 555 01 00")]
+            )
+        }
+        let queries = names + [
+            "andre", "ANDRÉ", "nunez", "soren", "ogard", "øgard", "ss", "ß", "i", "istanbul", "👩", "👧", "雷", "\u{301}", "e", "1",
+            "fi", "PLAIN", "s",
+            "+47", "555 01", "5550100", "name@", "labs\nname", "nobody",
+        ]
+        for contact in contacts {
+            let text = ContactPresentation.searchableText(of: contact)
+            for query in queries where !query.isEmpty {
+                #expect(
+                    ContactPresentation.matches(contact, query: query)
+                        == (text.range(of: query, options: options) != nil),
+                    "\(query) in \(contact.displayName)"
+                )
+            }
+        }
+    }
 }

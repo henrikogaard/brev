@@ -17,7 +17,7 @@ import SwiftUI
 /// The looks most people leave as they are: fonts, transparency and small
 /// things in the lists.
 struct AppearanceDetailsSection: View {
-    @AppStorage private var unifiedTitlebar: Bool
+    @BrevPreference private var unifiedTitlebar: Bool
     @StoredSettings private var mailbox: MailboxViewSettings
     @StoredSettings private var folders: FolderPreferences
     @StoredSettings private var window: WindowAppearancePreferences
@@ -29,7 +29,7 @@ struct AppearanceDetailsSection: View {
 
     init(settingsStore: SettingsPersistenceStore = .standard) {
         self.settingsStore = settingsStore
-        _unifiedTitlebar = AppStorage(
+        _unifiedTitlebar = BrevPreference(
             wrappedValue: true, AppearancePreferenceKey.transparentMainTitlebar, store: settingsStore.defaults
         )
         _mailbox = StoredSettings(settingsStore)

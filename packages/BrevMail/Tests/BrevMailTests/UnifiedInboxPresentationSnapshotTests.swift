@@ -502,6 +502,143 @@ struct UnifiedInboxPresentationSnapshotTests {
         #expect(snapshot.navigationHeaders(for: foreign.sourceID).map(\.id) == ["foreign"])
     }
 
+    @Test("reading, flagging and previews patch All Inboxes to exactly what a rebuild gives", arguments: [true, false])
+    @MainActor
+    func metadataPatchMatchesRebuild(grouped: Bool) throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let folder = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        // The same provider ID in two accounts must stay two messages.
+        let items = (0 ..< 60).map { index in
+            Self.item(accountID: index.isMultiple(of: 2) ? "personal" : "work", mailboxID: "primary", folder: folder,
+                      messageID: "m-\(index / 2)", subject: "\(index)", date: now.addingTimeInterval(-Double(index) * 7200),
+                      threadID: "t-\(index / 6)")
+        }
+        let pinned: Set<String> = [items[7].pinID]
+        func build(_ items: [UnifiedInboxItem]) -> UnifiedInboxPresentationSnapshot {
+            let sorted = MessageListSortPolicy.sortedItems(items, by: .newestFirst, pinnedIDs: pinned, dateOverrides: [:])
+            let counts = grouped ? UnifiedInboxThreadGrouping.counts(for: sorted, isThreadedSource: { _ in true }) : [:]
+            let rows = grouped ? UnifiedInboxThreadGrouping.sortedParents(
+                from: sorted, counts: counts, by: .newestFirst, pinnedIDs: pinned, effectiveDateOverrides: [:]
+            ).items : sorted
+            return UnifiedInboxPresentationSnapshot(
+                visibleItems: rows, pinnedMessageIDs: pinned, groupByDate: true, collapsedDateSectionIDs: ["Yesterday"],
+                referenceDate: now, threadCounts: counts, sourceItems: items, eligibleItems: sorted
+            )
+        }
+        let cache = UnifiedInboxPresentationSnapshotCache()
+        let key = Self.cacheKey()
+        var current = items
+        let first = cache.snapshot(for: key, items: current) { build(current) }
+        // Fill the lazy reader and keyboard caches, which the patch carries over.
+        _ = first.navigationHeaders(for: items[0].sourceID)
+        #if os(macOS)
+        _ = first.keyboardOrder(expandedThreadKeys: [])
+        #endif
+        let edits: [(inout UnifiedInboxItem) -> Void] = [
+            { $0.header.isRead.toggle() }, { $0.header.isFlagged.toggle(); $0.header.flagColor = .orange },
+            { $0.header.snippet = "New preview" },
+        ]
+        for (step, index) in [0, 1, 7, 8, 31, 59].enumerated() {
+            edits[step % edits.count](&current[index])
+            let patched = cache.snapshot(for: key, items: current) {
+                Issue.record("An edit that keeps the order must not rebuild the list")
+                return build(current)
+            }
+            let rebuilt = build(current)
+            #expect(patched.visibleItems == rebuilt.visibleItems)
+            #expect(patched.dateSections == rebuilt.dateSections)
+            #expect(patched.unreadItemCount == rebuilt.unreadItemCount)
+            #expect(patched.pinnedItemCount == rebuilt.pinnedItemCount)
+            #expect(patched.itemsByThreadKey.rows == rebuilt.itemsByThreadKey.rows)
+            for item in current {
+                let thread = UnifiedInboxThreadGrouping.key(for: item)
+                #expect(patched.itemsByThreadKey[thread] == rebuilt.itemsByThreadKey[thread])
+                #expect(patched.visibleIndex(for: item.id) == rebuilt.visibleIndex(for: item.id))
+                #expect(patched.shortcutTarget(messageID: item.header.id, source: item.sourceID)
+                    == rebuilt.shortcutTarget(messageID: item.header.id, source: item.sourceID))
+            }
+            for source in Set(current.map(\.sourceID)) {
+                #expect(patched.navigationHeaders(for: source) == rebuilt.navigationHeaders(for: source))
+            }
+            #if os(macOS)
+            let order = patched.keyboardOrder(expandedThreadKeys: [])
+            let expected = rebuilt.keyboardOrder(expandedThreadKeys: [])
+            #expect(order.model.rows.map(\.id) == expected.model.rows.map(\.id))
+            for item in current {
+                #expect(order.item(for: item.id) == expected.item(for: item.id))
+            }
+            #endif
+        }
+    }
+
+    @Test("a partly accepted bulk change keeps only the confirmed messages of its group")
+    func partialGroup() throws {
+        let folder = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let items = ["a", "b", "c"].map {
+            Self.item(accountID: "personal", mailboxID: "primary", folder: folder, messageID: $0, subject: $0, date: .now)
+        }
+        let group = try #require(UnifiedInboxMutationGroup.ordered(items).first)
+        let confirmed = try #require(group.containing(only: ["c", "a", "elsewhere"]))
+        #expect(confirmed.messageIDs == ["a", "c"])
+        #expect(confirmed.sourceID == group.sourceID)
+        #expect(group.containing(only: ["elsewhere"]) == nil)
+    }
+
+    @Test("All Inboxes rebuilds when an edit can change which rows are listed or their order")
+    func structuralEditsRebuild() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let folder = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let item = Self.item(accountID: "personal", mailboxID: "primary", folder: folder, messageID: "a", subject: "A", date: now)
+        var read = item
+        read.header.isRead.toggle()
+        var flagged = item
+        flagged.header.isFlagged.toggle()
+        var preview = item
+        preview.header.snippet = "Changed"
+        var labeled = item
+        labeled.header.labels = ["Important"]
+        let later = Self.item(accountID: "personal", mailboxID: "primary", folder: folder, messageID: "a", subject: "A",
+                              date: now.addingTimeInterval(1))
+        let plain = Self.cacheKey()
+        let cases: [(UnifiedInboxPresentationSnapshotCache.Key, [UnifiedInboxItem])] = [
+            (Self.cacheKey(filter: .init(activeFilters: [.unread])), [read]),
+            (Self.cacheKey(sort: .unreadFirst), [read]),
+            (Self.cacheKey(filter: .init(activeFilters: [.flagged])), [flagged]),
+            (Self.cacheKey(sort: .flaggedFirst), [flagged]),
+            (Self.cacheKey(category: .primary), [preview]),
+            (plain, [labeled]), (plain, [later]), (plain, []), (plain, [item, later]),
+        ]
+        for (key, changed) in cases {
+            let cache = UnifiedInboxPresentationSnapshotCache()
+            var builds = 0
+            for items in [[item], changed] {
+                _ = cache.snapshot(for: key, items: items) {
+                    builds += 1
+                    return UnifiedInboxPresentationSnapshot(
+                        visibleItems: Array(items.prefix(1)), pinnedMessageIDs: [], groupByDate: false,
+                        collapsedDateSectionIDs: []
+                    )
+                }
+            }
+            #expect(builds == 2)
+        }
+    }
+
+    private static func cacheKey(
+        filter: MailboxFilterQuery = .none,
+        sort: MailboxSortOrder = .newestFirst,
+        category: InboxCategory = .all
+    ) -> UnifiedInboxPresentationSnapshotCache.Key {
+        UnifiedInboxPresentationSnapshotCache.Key(
+            pinnedMessageIDsRaw: "", groupByDate: true, collapsedDateSectionIDs: [], groupByThread: true,
+            activeInboxCategory: category, inboxClassificationModeRaw: "", workflowVisibilityMode: .active,
+            workflowState: .defaults, mailboxFilter: filter, savedSearchQuery: nil, mailboxSortOrder: sort,
+            temporalInvalidationKey: .init(expiredSnoozeCount: 0, lastWeekIncludedCount: 0),
+            calendarDay: Date(timeIntervalSince1970: 1_700_000_000), calendarIdentifier: .gregorian,
+            calendarTimeZoneIdentifier: "UTC", localeIdentifier: "en_US_POSIX"
+        )
+    }
+
     private static func item(
         accountID: String,
         mailboxID: String,

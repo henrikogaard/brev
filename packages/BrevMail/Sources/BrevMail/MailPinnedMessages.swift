@@ -81,8 +81,8 @@ private struct PinLimitReached: LocalizedError {
 
 /// Explains the legacy pins that cannot safely be assigned to an account automatically.
 struct LegacyPinNotice: View {
-    @AppStorage("list.pinnedMessageIDs") private var legacyPins = ""
-    @AppStorage("list.legacyPinsNoticeDismissed") private var isDismissed = false
+    @BrevPreference("list.pinnedMessageIDs") private var legacyPins = ""
+    @BrevPreference("list.legacyPinsNoticeDismissed") private var isDismissed = false
 
     var body: some View {
         if !legacyPins.isEmpty, !isDismissed {

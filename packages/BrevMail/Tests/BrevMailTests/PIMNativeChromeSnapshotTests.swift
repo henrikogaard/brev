@@ -200,7 +200,7 @@ struct PIMNativeChromeSnapshotTests {
                 .padding(BrevSpacing.md)
             }
             .modifier(CalendarClockModifier())
-            .defaultAppStorage(defaults),
+            .brevPreferenceStore(defaults),
             variant: variant,
             named: "agenda"
         )

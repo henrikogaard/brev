@@ -14,6 +14,7 @@
 import AppKit
 import BrevAI
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevThemes
 import SnapshotTesting
@@ -186,7 +187,7 @@ struct InlineReplySnapshotTests {
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .tint(theme.accent.color)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
         .htmlBodyRenderTarget(.staticSnapshot)
         .environment(\.colorScheme, theme.mode.colorScheme)
         .environment(\.locale, Locale(identifier: "en_US"))

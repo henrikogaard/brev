@@ -394,7 +394,7 @@ public protocol PIMEventStore: Sendable {
 /// removal contract applies without extra wiring.
 public actor JSONPIMEventStore: PIMEventStore {
     private let localDataStore: FilePIMSourceLocalDataStore
-    private var cache: [String: [PIMEvent]] = [:]
+    private var cache = PIMFileRecordCache<PIMEvent>()
 
     /// - Parameter localDataStore: The per-source local-data layout owner.
     public init(localDataStore: FilePIMSourceLocalDataStore) {
@@ -405,7 +405,7 @@ public actor JSONPIMEventStore: PIMEventStore {
         for sourceID: PIMSource.ID,
         collectionID: PIMCollection.ID
     ) async throws -> [PIMEvent] {
-        try load(sourceID: sourceID, collectionID: collectionID)
+        try load(fileURL(for: sourceID, collectionID: collectionID))
     }
 
     public func events(for sourceID: PIMSource.ID) async throws -> [PIMEvent] {
@@ -420,14 +420,7 @@ public actor JSONPIMEventStore: PIMEventStore {
         }
         var all: [PIMEvent] = []
         for name in names where name.hasSuffix(".json") {
-            let data = try Data(contentsOf: directory.appendingPathComponent(name))
-            guard let records = try? JSONDecoder.pimEventStore.decode(
-                [PIMEvent].self,
-                from: data
-            ) else {
-                throw PIMEventStoreError.unreadableStore
-            }
-            all.append(contentsOf: records)
+            try all.append(contentsOf: load(directory.appendingPathComponent(name)))
         }
         return all
     }
@@ -438,13 +431,7 @@ public actor JSONPIMEventStore: PIMEventStore {
         collectionID: PIMCollection.ID
     ) async throws {
         let url = fileURL(for: sourceID, collectionID: collectionID)
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        let data = try JSONEncoder.pimEventStore.encode(events)
-        try data.write(to: url, options: .atomic)
-        cache[cacheKey(sourceID: sourceID, collectionID: collectionID)] = events
+        try cache.write(JSONEncoder.pimEventStore.encode(events), of: events, to: url)
         NotificationCenter.default.post(name: .pimEventsCacheDidChange, object: nil)
     }
 
@@ -452,11 +439,7 @@ public actor JSONPIMEventStore: PIMEventStore {
         for sourceID: PIMSource.ID,
         collectionID: PIMCollection.ID
     ) async throws {
-        let url = fileURL(for: sourceID, collectionID: collectionID)
-        if FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
-        }
-        cache[cacheKey(sourceID: sourceID, collectionID: collectionID)] = nil
+        try cache.remove(at: fileURL(for: sourceID, collectionID: collectionID))
         NotificationCenter.default.post(name: .pimEventsCacheDidChange, object: nil)
     }
 
@@ -485,35 +468,13 @@ public actor JSONPIMEventStore: PIMEventStore {
             .replacingOccurrences(of: "=", with: "")
     }
 
-    private func cacheKey(
-        sourceID: PIMSource.ID,
-        collectionID: PIMCollection.ID
-    ) -> String {
-        "\(sourceID)|\(collectionID)"
-    }
-
-    private func load(
-        sourceID: PIMSource.ID,
-        collectionID: PIMCollection.ID
-    ) throws -> [PIMEvent] {
-        let key = cacheKey(sourceID: sourceID, collectionID: collectionID)
-        if let cached = cache[key] { return cached }
-        let url = fileURL(for: sourceID, collectionID: collectionID)
-        let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch where isPIMStoreMissingPathError(error) {
-            cache[key] = []
-            return []
+    private func load(_ url: URL) throws -> [PIMEvent] {
+        try cache.records(at: url) { data in
+            guard let records = try? JSONDecoder.pimEventStore.decode([PIMEvent].self, from: data) else {
+                throw PIMEventStoreError.unreadableStore
+            }
+            return records
         }
-        guard let records = try? JSONDecoder.pimEventStore.decode(
-            [PIMEvent].self,
-            from: data
-        ) else {
-            throw PIMEventStoreError.unreadableStore
-        }
-        cache[key] = records
-        return records
     }
 }
 

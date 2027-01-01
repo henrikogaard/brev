@@ -46,6 +46,7 @@ public final class JMAPBackend: MailBackend,
     private let now: @Sendable () -> Date
     private let eventSourceRetryDelay: @Sendable (Int) -> UInt64
 
+    private let deltaSyncQueue = JMAPSerialQueue()
     private let lock = NSLock()
     private var isConnected = false
     private var connectionGeneration = UUID()
@@ -60,8 +61,9 @@ public final class JMAPBackend: MailBackend,
     private var identities: [JMAPIdentity] = []
     private var headersByFolderID: [String: [MessageHeader]] = [:]
     private var emailsByID: [String: JMAPEmail] = [:]
-    private var bodiesByID: [String: MessageBody] = [:]
-    private var rawSourceDataByID: [String: Data] = [:]
+    // Opened mail is read again from the store, or from the server without one, once it no longer fits here.
+    private var bodiesByID: JMAPByteLimitedCache<MessageBody>
+    private var rawSourceDataByID: JMAPByteLimitedCache<Data>
     private var freshDeliveryTimestamps: [String: Date] = [:]
     private var currentStaging = JMAPDraftStaging()
     private var subscribers: [UUID: AsyncStream<MailEvent>.Continuation] = [:]
@@ -80,6 +82,8 @@ public final class JMAPBackend: MailBackend,
     ///   - store: Optional persistent cache store (`SQLiteJMAPAccountStore` in production; `nil` keeps pure in-memory cache).
     ///   - now: Clock used for sync timestamps and fresh-delivery watermarks.
     ///   - eventSourceRetryDelay: Backoff delay function (nanoseconds for 1-based failure attempt).
+    ///   - maxBodyBytes: Most text of opened messages to keep in memory.
+    ///   - maxRawSourceBytes: Most raw message source to keep in memory.
     public init(
         account: BrevAccount,
         sessionURL: URL,
@@ -87,13 +91,17 @@ public final class JMAPBackend: MailBackend,
         transport: any JMAPHTTPTransport = URLSessionJMAPHTTPTransport.shared,
         store: (any JMAPAccountStore)? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
-        eventSourceRetryDelay: (@Sendable (Int) -> UInt64)? = nil
+        eventSourceRetryDelay: (@Sendable (Int) -> UInt64)? = nil,
+        maxBodyBytes: Int = 16 * 1024 * 1024,
+        maxRawSourceBytes: Int = 16 * 1024 * 1024
     ) {
         self.account = account
         self.sessionURL = sessionURL
         self.tokenProvider = tokenProvider
         self.transport = transport
         self.store = store
+        bodiesByID = .bodies(maxBytes: maxBodyBytes)
+        rawSourceDataByID = JMAPByteLimitedCache(maxBytes: maxRawSourceBytes, size: \.count)
         sessionClient = JMAPSessionClient(transport: transport)
         client = JMAPClient(transport: transport, tokenProvider: tokenProvider)
         self.now = now
@@ -603,7 +611,8 @@ public final class JMAPBackend: MailBackend,
             let listed = try await client.listEmailIDs(session: session, accountId: accountId, mailboxID: id)
             for chunk in Self.chunked(cached.union(listed).sorted(), maxSize: Self.purgeBatchLimit(for: session)) {
                 try Task.checkCancellation()
-                _ = try await purge(chunk, from: id, session: session, accountId: accountId)
+                let result = try await purge(chunk, from: id, session: session, accountId: accountId)
+                if let failure = result.failure { throw failure }
             }
             broadcast(.folderRefreshed(folderID: id))
         } catch let error as JMAPError {
@@ -657,17 +666,13 @@ public final class JMAPBackend: MailBackend,
             } else {
                 offset = 0
             }
-            let cachedAll = try await store.headers(
-                accountID: account.id,
-                folderID: folder.id,
-                limit: offset + Self.pageSize + 1,
-                since: nil
+            // One more than a page tells whether another page follows.
+            let cached = try await store.headers(
+                accountID: account.id, folderID: folder.id, limit: Self.pageSize + 1, offset: offset
             )
-            if offset < cachedAll.count {
-                let slice = Array(cachedAll.dropFirst(offset).prefix(Self.pageSize))
-                let hasMore = cachedAll.count > offset + Self.pageSize
-                let nextToken = hasMore ? "cached:\(offset + Self.pageSize)" : nil
-                return (slice, nextToken)
+            if !cached.isEmpty {
+                let nextToken = cached.count > Self.pageSize ? "cached:\(offset + Self.pageSize)" : nil
+                return (Array(cached.prefix(Self.pageSize)), nextToken)
             }
             if !connected {
                 throw MailBackendError.notConnected
@@ -692,12 +697,12 @@ public final class JMAPBackend: MailBackend,
     /// Serves locally cached bodies from memory or `SQLiteJMAPAccountStore` without hitting the network.
     public func body(for messageID: String) async throws -> MessageBody {
         if let body = deviceOnlyBody(for: messageID) { return body }
-        if let cached = lock.withLock({ bodiesByID[messageID] }) {
+        if let cached = lock.withLock({ bodiesByID.value(for: messageID) }) {
             return cached
         }
         if let persisted = try? await store?.body(accountID: account.id, messageID: messageID) {
             lock.withLock {
-                bodiesByID[messageID] = persisted
+                bodiesByID.insert(persisted, for: messageID)
             }
             return persisted
         }
@@ -717,8 +722,8 @@ public final class JMAPBackend: MailBackend,
             let mapped = email.toMessageBody()
             lock.withLock {
                 // Do not advance the reconciled emailState cursor on single-message body fetches.
-                emailsByID[messageID] = email
-                bodiesByID[messageID] = mapped
+                emailsByID[messageID] = email.withoutBody()
+                bodiesByID.insert(mapped, for: messageID)
             }
             try await store?.saveBody(mapped, accountID: account.id)
             return mapped
@@ -736,12 +741,12 @@ public final class JMAPBackend: MailBackend,
 
     /// Returns original RFC 5322 message bytes via cache or RFC 8620 §6.2 `downloadUrl` blob download.
     public func rawMessageData(for messageID: String) async throws -> Data {
-        if let cached = lock.withLock({ rawSourceDataByID[messageID] }) {
+        if let cached = lock.withLock({ rawSourceDataByID.value(for: messageID) }) {
             return cached
         }
         if let persisted = try? await store?.rawSource(accountID: account.id, messageID: messageID) {
             lock.withLock {
-                rawSourceDataByID[messageID] = persisted
+                rawSourceDataByID.insert(persisted, for: messageID)
             }
             return persisted
         }
@@ -773,7 +778,7 @@ public final class JMAPBackend: MailBackend,
                 mimeType: "message/rfc822"
             )
             lock.withLock {
-                rawSourceDataByID[messageID] = bytes
+                rawSourceDataByID.insert(bytes, for: messageID)
             }
             try await store?.saveRawSource(bytes, accountID: account.id, messageID: messageID)
             return bytes
@@ -811,26 +816,9 @@ public final class JMAPBackend: MailBackend,
         try requireServerMessages(messageIDs)
         let (session, accountId) = try await requireConnectedSession()
         let patchValue: JMAPJSONValue = isRead ? .bool(true) : .null
-        let updates = Dictionary(uniqueKeysWithValues: messageIDs.map { ($0, ["keywords/$seen": patchValue]) })
-        do {
-            _ = try await client.setEmails(session: session, accountId: accountId, update: updates)
-            var affectedFolders = Set(updateCachedHeaders(messageIDs: Set(messageIDs)) { header in
-                header.isRead = isRead
-            })
-            if let persistedFolders = try await store?.updateHeaders(
-                accountID: account.id,
-                messageIDs: messageIDs,
-                mutate: { $0.isRead = isRead }
-            ) {
-                affectedFolders.formUnion(persistedFolders)
-            }
-            for folderID in affectedFolders.sorted() {
-                broadcast(.messagesUpdated(folderID: folderID, messageIDs: messageIDs))
-            }
-        } catch let error as JMAPError {
-            recordSyncFailure(error)
-            throw error.asMailBackendError()
-        }
+        try await setKeywords(
+            ["keywords/$seen": patchValue], of: messageIDs, session: session, accountId: accountId
+        ) { $0.isRead = isRead }
     }
 
     /// Sets or clears `$flagged` (and clears Apple flag-color bits when unflagging) via `Email/set`.
@@ -846,29 +834,9 @@ public final class JMAPBackend: MailBackend,
                 patch["keywords/\(bit)"] = .null
             }
         }
-        let updates = Dictionary(uniqueKeysWithValues: messageIDs.map { ($0, patch) })
-        do {
-            _ = try await client.setEmails(session: session, accountId: accountId, update: updates)
-            var affectedFolders = Set(updateCachedHeaders(messageIDs: Set(messageIDs)) { header in
-                header.isFlagged = isFlagged
-                if !isFlagged { header.flagColor = nil }
-            })
-            if let persistedFolders = try await store?.updateHeaders(
-                accountID: account.id,
-                messageIDs: messageIDs,
-                mutate: { header in
-                    header.isFlagged = isFlagged
-                    if !isFlagged { header.flagColor = nil }
-                }
-            ) {
-                affectedFolders.formUnion(persistedFolders)
-            }
-            for folderID in affectedFolders.sorted() {
-                broadcast(.messagesUpdated(folderID: folderID, messageIDs: messageIDs))
-            }
-        } catch let error as JMAPError {
-            recordSyncFailure(error)
-            throw error.asMailBackendError()
+        try await setKeywords(patch, of: messageIDs, session: session, accountId: accountId) { header in
+            header.isFlagged = isFlagged
+            if !isFlagged { header.flagColor = nil }
         }
     }
 
@@ -885,30 +853,77 @@ public final class JMAPBackend: MailBackend,
         for bit in ["$MailFlagBit0", "$MailFlagBit1", "$MailFlagBit2"] {
             patch["keywords/\(bit)"] = activeBits.contains(bit) ? .bool(true) : .null
         }
-        let updates = Dictionary(uniqueKeysWithValues: messageIDs.map { ($0, patch) })
-        do {
-            _ = try await client.setEmails(session: session, accountId: accountId, update: updates)
-            var affectedFolders = Set(updateCachedHeaders(messageIDs: Set(messageIDs)) { header in
-                if color != nil { header.isFlagged = true }
-                header.flagColor = color
-            })
+        try await setKeywords(patch, of: messageIDs, session: session, accountId: accountId) { header in
+            if color != nil { header.isFlagged = true }
+            header.flagColor = color
+        }
+    }
+
+    /// Changes keywords on the server, and then the cached rows of the messages it confirmed.
+    private func setKeywords(
+        _ patch: [String: JMAPJSONValue],
+        of messageIDs: [String],
+        session: JMAPSession,
+        accountId: String,
+        mutate: @Sendable (inout MessageHeader) -> Void
+    ) async throws {
+        try await updateEmails(messageIDs, patch: patch, session: session, accountId: accountId) { updatedIDs in
+            var affectedFolders = Set(updateCachedHeaders(messageIDs: Set(updatedIDs), mutate: mutate))
             if let persistedFolders = try await store?.updateHeaders(
-                accountID: account.id,
-                messageIDs: messageIDs,
-                mutate: { header in
-                    if color != nil { header.isFlagged = true }
-                    header.flagColor = color
-                }
+                accountID: account.id, messageIDs: updatedIDs, mutate: mutate
             ) {
                 affectedFolders.formUnion(persistedFolders)
             }
             for folderID in affectedFolders.sorted() {
-                broadcast(.messagesUpdated(folderID: folderID, messageIDs: messageIDs))
+                broadcast(.messagesUpdated(folderID: folderID, messageIDs: updatedIDs))
             }
-        } catch let error as JMAPError {
-            recordSyncFailure(error)
-            throw error.asMailBackendError()
         }
+    }
+
+    /// Sends the same patch for every message, in batches the server accepts, and hands the messages it changed to
+    /// `applyLocally`.
+    ///
+    /// A message the server refuses does not stop the others. A batch that fails does, since the next one would
+    /// most likely fail too.
+    private func updateEmails(
+        _ requestedIDs: [String],
+        patch: [String: JMAPJSONValue],
+        session: JMAPSession,
+        accountId: String,
+        applyLocally: ([String]) async throws -> Void
+    ) async throws {
+        var seenIDs: Set<String> = []
+        let messageIDs = requestedIDs.filter { seenIDs.insert($0).inserted }
+        var updatedIDs: [String] = []
+        var failure: (any Error)?
+        do {
+            for chunk in Self.chunked(messageIDs, maxSize: max(1, min(500, session.maxObjectsInSet ?? 500))) {
+                try Task.checkCancellation()
+                let result = try await client.setEmails(
+                    session: session,
+                    accountId: accountId,
+                    update: Dictionary(uniqueKeysWithValues: chunk.map { ($0, patch) }),
+                    validateResult: false
+                )
+                let refused = result.notUpdated ?? [:]
+                updatedIDs += chunk.filter { refused[$0] == nil }
+                failure = failure ?? JMAPClient.firstSetError(in: result)
+            }
+        } catch {
+            failure = error
+        }
+        if !updatedIDs.isEmpty { try await applyLocally(updatedIDs) }
+        if let failure { throw bulkFailure(failure, completed: updatedIDs) }
+    }
+
+    /// The error for a bulk change that stopped at `error` after the server had confirmed `completed`.
+    private func bulkFailure(_ error: any Error, completed: [String]) -> any Error {
+        var reason = error
+        if let error = error as? JMAPError {
+            recordSyncFailure(error)
+            reason = error.asMailBackendError()
+        }
+        return completed.isEmpty ? reason : PartialMutationError(completedMessageIDs: completed, underlying: reason)
     }
 
     /// Moves messages to `folder` by replacing their `mailboxIds` map via `Email/set`.
@@ -930,10 +945,13 @@ public final class JMAPBackend: MailBackend,
         let patch: [String: JMAPJSONValue] = [
             "mailboxIds": .object([folder.id: .bool(true)])
         ]
-        let updates = Dictionary(uniqueKeysWithValues: messageIDs.map { ($0, patch) })
         do {
             try await requireListedDrafts(in: messageIDs, session: session, accountId: accountId)
-            _ = try await client.setEmails(session: session, accountId: accountId, update: updates)
+        } catch let error as JMAPError {
+            recordSyncFailure(error)
+            throw error.asMailBackendError()
+        }
+        try await updateEmails(messageIDs, patch: patch, session: session, accountId: accountId) { messageIDs in
             if folder.role == .trash { staging.trash(staged, versions: messageIDs) }
             seeDrafts(messageIDs, at: folder.role == .drafts ? .drafts : .elsewhere)
             let idSet = Set(messageIDs)
@@ -950,8 +968,8 @@ public final class JMAPBackend: MailBackend,
                 }
                 if !movedHeaders.isEmpty {
                     var destination = headersByFolderID[folder.id] ?? []
-                    let existingIDs = Set(destination.map(\.id))
-                    let uniqueAdded = movedHeaders.filter { !existingIDs.contains($0.id) }
+                    var listedIDs = Set(destination.map(\.id))
+                    let uniqueAdded = movedHeaders.filter { listedIDs.insert($0.id).inserted }
                     destination.insert(contentsOf: uniqueAdded, at: 0)
                     destination.sort { $0.date > $1.date }
                     headersByFolderID[folder.id] = destination
@@ -971,9 +989,6 @@ public final class JMAPBackend: MailBackend,
                 broadcast(.messagesRemoved(folderID: sourceFolderID, messageIDs: removedIDs))
             }
             broadcast(.messagesAdded(folderID: folder.id, messageIDs: messageIDs))
-        } catch let error as JMAPError {
-            recordSyncFailure(error)
-            throw error.asMailBackendError()
         }
     }
 
@@ -985,9 +1000,7 @@ public final class JMAPBackend: MailBackend,
         let patch: [String: JMAPJSONValue] = [
             "mailboxIds/\(folder.id)": .bool(true)
         ]
-        let updates = Dictionary(uniqueKeysWithValues: messageIDs.map { ($0, patch) })
-        do {
-            _ = try await client.setEmails(session: session, accountId: accountId, update: updates)
+        try await updateEmails(messageIDs, patch: patch, session: session, accountId: accountId) { messageIDs in
             let idSet = Set(messageIDs)
             lock.withLock {
                 var copiedHeaders: [MessageHeader] = []
@@ -997,8 +1010,8 @@ public final class JMAPBackend: MailBackend,
                     }
                 }
                 if !copiedHeaders.isEmpty, var destination = headersByFolderID[folder.id] {
-                    let existingIDs = Set(destination.map(\.id))
-                    let uniqueAdded = copiedHeaders.filter { !existingIDs.contains($0.id) }
+                    var listedIDs = Set(destination.map(\.id))
+                    let uniqueAdded = copiedHeaders.filter { listedIDs.insert($0.id).inserted }
                     destination.insert(contentsOf: uniqueAdded, at: 0)
                     destination.sort { $0.date > $1.date }
                     headersByFolderID[folder.id] = destination
@@ -1007,9 +1020,6 @@ public final class JMAPBackend: MailBackend,
             if folder.role == .drafts { seeDrafts(messageIDs, at: .drafts) }
             try await store?.copyHeaders(accountID: account.id, messageIDs: messageIDs, toFolderID: folder.id)
             broadcast(.messagesAdded(folderID: folder.id, messageIDs: messageIDs))
-        } catch let error as JMAPError {
-            recordSyncFailure(error)
-            throw error.asMailBackendError()
         }
     }
 
@@ -1032,30 +1042,20 @@ public final class JMAPBackend: MailBackend,
         }
         let allInTrash: Bool
         if let trashMailbox {
-            var resolvedAllInTrash = true
-            for id in messageIDs {
-                let inMemoryTrash: Bool = lock.withLock {
-                    if let trashList = headersByFolderID[trashMailbox.id],
-                       trashList.contains(where: { $0.id == id }) {
-                        return true
-                    }
-                    if let email = emailsByID[id] {
-                        return email.mailboxIds[trashMailbox.id] == true && email.mailboxIds.count == 1
-                    }
-                    return false
-                }
-                if inMemoryTrash { continue }
-                if await (try? store?.header(
-                    accountID: account.id,
-                    folderID: trashMailbox.id,
-                    messageID: id
-                )) != nil {
-                    continue
-                }
-                resolvedAllInTrash = false
-                break
+            let elsewhere = lock.withLock {
+                let trashed = Set((headersByFolderID[trashMailbox.id] ?? []).map(\.id))
+                return Set(messageIDs.filter { id in
+                    guard !trashed.contains(id) else { return false }
+                    guard let email = emailsByID[id] else { return true }
+                    return email.mailboxIds[trashMailbox.id] != true || email.mailboxIds.count != 1
+                })
             }
-            allInTrash = resolvedAllInTrash
+            if elsewhere.isEmpty {
+                allInTrash = true
+            } else {
+                let stored = try? await store?.headers(accountID: account.id, folderID: trashMailbox.id, ids: elsewhere)
+                allInTrash = elsewhere.isSubset(of: (stored ?? []).map(\.id))
+            }
         } else {
             allInTrash = true
         }
@@ -1064,19 +1064,23 @@ public final class JMAPBackend: MailBackend,
             try await moveServerMessages(messageIDs, to: trashMailbox.toFolder())
             return
         }
-        var leftAlone: [String] = []
+        var deletedIDs: Set<String> = []
+        var isLeftAlone = false
         do {
             try await requireListedDrafts(in: messageIDs, session: session, accountId: accountId)
             for chunk in Self.chunked(messageIDs, maxSize: Self.purgeBatchLimit(for: session)) {
                 try Task.checkCancellation()
-                leftAlone += try await purge(chunk, from: trashMailbox?.id, session: session, accountId: accountId)
+                let result = try await purge(chunk, from: trashMailbox?.id, session: session, accountId: accountId)
+                deletedIDs.formUnion(result.goneIDs + result.takenOut.map(\.id))
+                if let failure = result.failure { throw failure }
+                isLeftAlone = isLeftAlone || !result.kept.isEmpty
             }
-        } catch let error as JMAPError {
-            recordSyncFailure(error)
-            throw error.asMailBackendError()
-        }
-        guard leftAlone.isEmpty else {
-            throw (trashMailbox == nil ? JMAPError.filedElsewhere : .noLongerInTrash).asMailBackendError()
+            // The account works, so this does not count as a sync failure.
+            if isLeftAlone {
+                throw (trashMailbox == nil ? JMAPError.filedElsewhere : .noLongerInTrash).asMailBackendError()
+            }
+        } catch {
+            throw bulkFailure(error, completed: messageIDs.filter(deletedIDs.contains))
         }
     }
 
@@ -1088,13 +1092,13 @@ public final class JMAPBackend: MailBackend,
     ///
     /// Without a `mailboxID` the caller does not know which membership to remove, so an email filed in
     /// several mailboxes is not changed.
-    /// - Returns: IDs that were not in `mailboxID`, or are filed in several mailboxes, and were not changed.
+    /// - Returns: What the server did. The cache already has it, also when it says that a change was refused.
     private func purge(
         _ messageIDs: [String],
         from mailboxID: String?,
         session: JMAPSession,
         accountId: String
-    ) async throws -> [String] {
+    ) async throws -> JMAPClient.EmailRemovalResult {
         let staging = staging
         let staged = staging.revisions(of: messageIDs)
         let result = try await client.removeEmails(session: session, accountId: accountId, ids: messageIDs) { email in
@@ -1106,8 +1110,7 @@ public final class JMAPBackend: MailBackend,
         // Unsaved text goes with the message, also when the message was not in Trash first.
         staging.trash(staged, versions: result.goneIDs)
         try await cache(result, leaving: mailboxID)
-        if let failure = result.failure { throw failure }
-        return result.kept.map(\.id)
+        return result
     }
 
     /// Applies what the server holds after a removal to memory, disk and open lists.
@@ -1117,28 +1120,15 @@ public final class JMAPBackend: MailBackend,
         let gone = Set(result.goneIDs)
         let remaining = result.takenOut + result.kept
         seeDrafts(remaining, goneIDs: result.goneIDs)
-        var rows = lock.withLock {
-            var rows = fileCachedEmailsUnlocked(remaining)
-            for id in gone {
-                emailsByID.removeValue(forKey: id)
-                bodiesByID.removeValue(forKey: id)
-                rawSourceDataByID.removeValue(forKey: id)
-            }
-            for (folderID, list) in headersByFolderID {
-                let removed = list.map(\.id).filter(gone.contains)
-                guard !removed.isEmpty else { continue }
-                headersByFolderID[folderID] = list.filter { !gone.contains($0.id) }
-                rows.removed[folderID, default: []] += removed
-            }
-            return rows
-        }
+        let filing = EmailFiling(remaining, goneIDs: gone)
+        var rows = lock.withLock { fileUnlocked(filing) }
         for (folderID, ids) in try await store?.removeMessages(accountID: account.id, messageIDs: result.goneIDs) ?? [:] {
             rows.removed[folderID] = Set(rows.removed[folderID] ?? []).union(ids).sorted()
         }
         try await store?.applyEmailChanges(
             accountID: account.id,
             newEmailState: nil,
-            upsertedEmails: rows.upserts,
+            upsertedEmails: filing.upserts,
             destroyedIDs: []
         )
         if let mailboxID {
@@ -2058,6 +2048,28 @@ public final class JMAPBackend: MailBackend,
         return try? await store?.header(accountID: account.id, folderID: folderID, messageID: messageID)
     }
 
+    /// Returns the cached headers for `messageIDs` with one store read, without performing any network request.
+    public func cachedMessageHeaders(
+        messageIDs: [MessageHeader.ID],
+        folderID: Folder.ID
+    ) async -> [MessageHeader.ID: MessageHeader] {
+        var missing = Set(messageIDs)
+        var found: [MessageHeader.ID: MessageHeader] = [:]
+        func add(_ headers: [MessageHeader]) {
+            for header in headers where missing.remove(header.id) != nil {
+                found[header.id] = header
+            }
+        }
+        add(lock.withLock { headersByFolderID[folderID] ?? [] })
+        if !missing.isEmpty, let draftsMailbox, draftsMailbox.id == folderID {
+            add(deviceOnlyHeaders(in: draftsMailbox.toFolder()))
+        }
+        if !missing.isEmpty, let store {
+            await add((try? store.headers(accountID: account.id, folderID: folderID, ids: missing)) ?? [])
+        }
+        return found
+    }
+
     /// Returns Inbox message IDs observed as genuine fresh deliveries at or after `since`.
     public func freshDeliveryMessageIDs(since: Date) async -> Set<MessageHeader.ID> {
         lock.withLock {
@@ -2073,14 +2085,14 @@ public final class JMAPBackend: MailBackend,
             return nil
         }
         if let body = deviceOnlyBody(for: messageID) { return body }
-        if let cached = lock.withLock({ bodiesByID[messageID] }) {
+        if let cached = lock.withLock({ bodiesByID.value(for: messageID) }) {
             return cached
         }
         guard let persisted = try? await store?.body(accountID: account.id, messageID: messageID) else {
             return nil
         }
         lock.withLock {
-            bodiesByID[messageID] = persisted
+            bodiesByID.insert(persisted, for: messageID)
         }
         return persisted
     }
@@ -2346,31 +2358,8 @@ public final class JMAPBackend: MailBackend,
                     return (email.id, received)
                 }
             )
-            let timestamp = now()
-            lock.withLock {
-                // Seed the reconciled emailState only when establishing the initial baseline
-                // (or immediately after full invalidation); never advance an existing delta cursor
-                // on a single-folder page read.
-                if position == 0, emailState == nil, !get.state.isEmpty {
-                    emailState = get.state
-                }
-                for email in get.list {
-                    emailsByID[email.id] = email
-                }
-                if position == 0 {
-                    headersByFolderID[folder.id] = headers
-                } else {
-                    var existing = headersByFolderID[folder.id] ?? []
-                    let existingIDs = Set(existing.map(\.id))
-                    existing.append(contentsOf: headers.filter { !existingIDs.contains($0.id) })
-                    headersByFolderID[folder.id] = existing
-                }
-                lastSuccessfulSyncAt = timestamp
-                lastSyncError = nil
-                lastSyncRequiresReauth = false
-            }
-            seeDrafts(get.list)
-            try await persistAccountState()
+            // The rows go to disk before the state they belong to, so a failed write cannot leave a state
+            // whose rows are missing.
             if position == 0, nextToken == nil {
                 try await store?.replaceFolderHeaders(
                     headers,
@@ -2404,6 +2393,31 @@ public final class JMAPBackend: MailBackend,
                     pruneStrictlyNewerThanServerReceivedAt: nil
                 )
             }
+            let timestamp = now()
+            lock.withLock {
+                // Seed the reconciled emailState only when establishing the initial baseline
+                // (or immediately after full invalidation); never advance an existing delta cursor
+                // on a single-folder page read.
+                if position == 0, emailState == nil, !get.state.isEmpty {
+                    emailState = get.state
+                }
+                for email in get.list {
+                    emailsByID[email.id] = email
+                }
+                if position == 0 {
+                    headersByFolderID[folder.id] = headers
+                } else {
+                    var existing = headersByFolderID[folder.id] ?? []
+                    let existingIDs = Set(existing.map(\.id))
+                    existing.append(contentsOf: headers.filter { !existingIDs.contains($0.id) })
+                    headersByFolderID[folder.id] = existing
+                }
+                lastSuccessfulSyncAt = timestamp
+                lastSyncError = nil
+                lastSyncRequiresReauth = false
+            }
+            seeDrafts(get.list)
+            try await persistAccountState()
             return (headers, nextToken)
         } catch let error as JMAPError {
             recordSyncFailure(error)
@@ -2413,9 +2427,20 @@ public final class JMAPBackend: MailBackend,
 
     /// Performs incremental `Mailbox/changes` + `Email/changes` delta sync.
     /// Returns `true` when a full refresh fallback ran (e.g. after `cannotCalculateChanges`).
+    ///
+    /// Only one sync runs at a time. A refresh and an `EventSource` update that started from the same state
+    /// could otherwise finish in the wrong order and put older rows and an older state back.
     @discardableResult
     private func performDeltaSync(fallbackFolder: Folder?) async throws -> Bool {
         let (session, accountId) = try await requireConnectedSession()
+        return try await deltaSyncQueue.run {
+            try await self.runDeltaSync(fallbackFolder: fallbackFolder, session: session, accountId: accountId)
+        }
+    }
+
+    /// Rows and the state they belong to are stored together before either is used in memory. After a failed
+    /// write, the next sync then asks for the same changes again and sends their events.
+    private func runDeltaSync(fallbackFolder: Folder?, session: JMAPSession, accountId: String) async throws -> Bool {
         let (priorMailboxState, priorEmailState) = lock.withLock { (mailboxState, emailState) }
 
         var fellBackToFull = false
@@ -2443,6 +2468,12 @@ public final class JMAPBackend: MailBackend,
                         fetchedMailboxes.append(contentsOf: fetched.list)
                     }
                     // Commit updated mailboxes and advance mailboxState only after every chunk succeeds.
+                    try await store?.applyMailboxChanges(
+                        accountID: account.id,
+                        newMailboxState: mbChanges.newState,
+                        upsertedMailboxes: fetchedMailboxes,
+                        destroyedIDs: mbChanges.destroyed
+                    )
                     lock.withLock {
                         for mailbox in fetchedMailboxes {
                             mailboxesByID[mailbox.id] = mailbox
@@ -2453,39 +2484,15 @@ public final class JMAPBackend: MailBackend,
                         }
                         mailboxState = mbChanges.newState
                     }
-                    try await store?.applyMailboxChanges(
-                        accountID: account.id,
-                        newMailboxState: mbChanges.newState,
-                        upsertedMailboxes: fetchedMailboxes,
-                        destroyedIDs: mbChanges.destroyed
-                    )
                     guard mbChanges.hasMoreChanges, mbChanges.newState != sinceState else { break }
                     sinceState = mbChanges.newState
                 }
             } catch JMAPError.cannotCalculateChanges {
                 fellBackToFull = true
-                let allMailboxes = try await client.getMailboxes(session: session, accountId: accountId)
-                lock.withLock {
-                    mailboxState = allMailboxes.state
-                    mailboxesByID = Dictionary(uniqueKeysWithValues: allMailboxes.list.map { ($0.id, $0) })
-                }
-                try await store?.replaceMailboxes(
-                    allMailboxes.list,
-                    mailboxState: allMailboxes.state,
-                    accountID: account.id
-                )
+                try await reloadMailboxes(session: session, accountId: accountId)
             }
         } else {
-            let allMailboxes = try await client.getMailboxes(session: session, accountId: accountId)
-            lock.withLock {
-                mailboxState = allMailboxes.state
-                mailboxesByID = Dictionary(uniqueKeysWithValues: allMailboxes.list.map { ($0.id, $0) })
-            }
-            try await store?.replaceMailboxes(
-                allMailboxes.list,
-                mailboxState: allMailboxes.state,
-                accountID: account.id
-            )
+            try await reloadMailboxes(session: session, accountId: accountId)
         }
 
         // 2. Email delta sync.
@@ -2498,7 +2505,7 @@ public final class JMAPBackend: MailBackend,
                         accountId: accountId,
                         sinceState: sinceState
                     )
-                    try await applyEmailChanges(changes, session: session, accountId: accountId)
+                    try await applyEmailChanges(changes, since: sinceState, session: session, accountId: accountId)
                     guard changes.hasMoreChanges, changes.newState != sinceState else { break }
                     sinceState = changes.newState
                 }
@@ -2510,11 +2517,11 @@ public final class JMAPBackend: MailBackend,
                 if let inbox { priorInbox = try await cachedMessageHeaders(in: inbox, sourceID: source) } else { priorInbox = [] }
                 // Invalidate all cached folder header lists and clear the delta cursor before rebuilding
                 // so no previously cached folder retains stale state behind a newer cursor.
+                try await store?.clearAllHeaders(accountID: account.id)
                 lock.withLock {
                     emailState = nil
                     headersByFolderID.removeAll()
                 }
-                try await store?.clearAllHeaders(accountID: account.id)
                 try await persistAccountState()
                 let targetFolder = fallbackFolder ?? lock.withLock {
                     mailboxesByID.values.first(where: { $0.folderRole == .inbox })?.toFolder()
@@ -2546,8 +2553,18 @@ public final class JMAPBackend: MailBackend,
         return fellBackToFull
     }
 
+    private func reloadMailboxes(session: JMAPSession, accountId: String) async throws {
+        let all = try await client.getMailboxes(session: session, accountId: accountId)
+        try await store?.replaceMailboxes(all.list, mailboxState: all.state, accountID: account.id)
+        lock.withLock {
+            mailboxState = all.state
+            mailboxesByID = Dictionary(uniqueKeysWithValues: all.list.map { ($0.id, $0) })
+        }
+    }
+
     private func applyEmailChanges(
         _ changes: JMAPChangesResponse,
+        since priorState: String,
         session: JMAPSession,
         accountId: String
     ) async throws {
@@ -2573,54 +2590,41 @@ public final class JMAPBackend: MailBackend,
         }
         let createdSet = Set(changes.created)
         let destroyedSet = Set(changes.destroyed)
-        let timestamp = now()
-        var rows = FolderRowChanges()
-
-        lock.withLock {
-            emailState = changes.newState
-
-            for destroyedID in destroyedSet {
-                emailsByID.removeValue(forKey: destroyedID)
-                bodiesByID.removeValue(forKey: destroyedID)
-                rawSourceDataByID.removeValue(forKey: destroyedID)
-                for (folderID, list) in headersByFolderID {
-                    if list.contains(where: { $0.id == destroyedID }) {
-                        headersByFolderID[folderID] = list.filter { $0.id != destroyedID }
-                        rows.removed[folderID, default: []].append(destroyedID)
-                    }
-                }
-            }
-
-            let filed = fileCachedEmailsUnlocked(fetchedEmails)
-            rows.added = filed.added
-            rows.updated = filed.updated
-            rows.removed.merge(filed.removed, uniquingKeysWith: +)
-            rows.upserts = filed.upserts
-            if let inboxID {
-                for id in filed.added[inboxID] ?? [] where createdSet.contains(id) {
-                    freshDeliveryTimestamps[id] = timestamp
-                }
-            }
-        }
-
+        let filing = EmailFiling(fetchedEmails, goneIDs: destroyedSet)
+        // The account can have been removed or replaced while the server answered.
+        guard lock.withLock({ emailState == priorState }) else { throw CancellationError() }
         try await store?.applyEmailChanges(
             accountID: account.id,
             newEmailState: changes.newState,
-            upsertedEmails: rows.upserts,
+            upsertedEmails: filing.upserts,
             destroyedIDs: changes.destroyed
         )
+
+        let timestamp = now()
+        var rows = try lock.withLock {
+            guard emailState == priorState else { throw CancellationError() }
+            emailState = changes.newState
+            let rows = fileUnlocked(filing)
+            if let inboxID {
+                for id in rows.added[inboxID] ?? [] where createdSet.contains(id) {
+                    freshDeliveryTimestamps[id] = timestamp
+                }
+            }
+            return rows
+        }
 
         // A cold process can receive deltas for rows present only in SQLite.
         if let inboxID, !persistedInbox.isEmpty {
             let previousIDs = Set(persistedInbox.map(\.id))
             rows.added[inboxID]?.removeAll { previousIDs.contains($0) }
-            let upsertsByID = Dictionary(fetchedEmails.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            let fetchedIDs = Set(fetchedEmails.map(\.id))
+            let current = filing.headers[inboxID] ?? [:]
             var updated = Set(rows.updated[inboxID] ?? [])
             var removed = Set(rows.removed[inboxID] ?? [])
             for prior in persistedInbox {
-                if let email = upsertsByID[prior.id], email.mailboxIds[inboxID] == true {
-                    if prior != email.toMessageHeader(folderID: inboxID) { updated.insert(prior.id) }
-                } else if destroyedSet.contains(prior.id) || upsertsByID[prior.id] != nil { removed.insert(prior.id) }
+                if let header = current[prior.id] {
+                    if prior != header { updated.insert(prior.id) }
+                } else if destroyedSet.contains(prior.id) || fetchedIDs.contains(prior.id) { removed.insert(prior.id) }
             }
             if !updated.isEmpty { rows.updated[inboxID] = updated.sorted() }
             if !removed.isEmpty { rows.removed[inboxID] = removed.sorted() }
@@ -2634,52 +2638,87 @@ public final class JMAPBackend: MailBackend,
         var added: [String: [String]] = [:]
         var updated: [String: [String]] = [:]
         var removed: [String: [String]] = [:]
-        var upserts: [JMAPEmailCacheUpsert] = []
     }
 
-    /// Files each email's in-memory rows under exactly its current mailboxes. Call with `lock` held.
-    private func fileCachedEmailsUnlocked(_ emails: [JMAPEmail]) -> FolderRowChanges {
-        var rows = FolderRowChanges()
-        rows.upserts.reserveCapacity(emails.count)
-        for email in emails {
-            emailsByID[email.id] = email
-            let activeFolderIDs = Set(email.mailboxIds.compactMap { $0.value ? $0.key : nil })
-            var mappedHeadersByFolder: [String: MessageHeader] = [:]
+    /// Emails from the server mapped to rows, before the cached folders are involved. Building it is most of the
+    /// work of a large sync, so do that without `lock`.
+    private struct EmailFiling {
+        let emails: [JMAPEmail]
+        let goneIDs: Set<String>
+        /// The row of each email in each of its mailboxes, by folder ID and then message ID.
+        private(set) var headers: [String: [String: MessageHeader]] = [:]
+        private(set) var upserts: [JMAPEmailCacheUpsert] = []
 
-            // Remove from folders where this email is no longer present.
-            for (folderID, list) in headersByFolderID where !activeFolderIDs.contains(folderID) {
-                if list.contains(where: { $0.id == email.id }) {
-                    headersByFolderID[folderID] = list.filter { $0.id != email.id }
-                    rows.removed[folderID, default: []].append(email.id)
+        init(_ emails: [JMAPEmail], goneIDs: Set<String>) {
+            self.emails = emails.map { $0.withoutBody() }
+            self.goneIDs = goneIDs
+            upserts.reserveCapacity(emails.count)
+            for email in emails {
+                let folderIDs = Set(email.mailboxIds.compactMap { $0.value ? $0.key : nil })
+                let rows = Dictionary(uniqueKeysWithValues: folderIDs.map { ($0, email.toMessageHeader(folderID: $0)) })
+                for (folderID, header) in rows {
+                    headers[folderID, default: [:]][email.id] = header
                 }
-            }
-
-            // Upsert into every current mailbox membership.
-            for folderID in activeFolderIDs {
-                let header = email.toMessageHeader(folderID: folderID)
-                mappedHeadersByFolder[folderID] = header
-                var list = headersByFolderID[folderID] ?? []
-                if let existingIndex = list.firstIndex(where: { $0.id == email.id }) {
-                    if list[existingIndex] != header {
-                        list[existingIndex] = header
-                        rows.updated[folderID, default: []].append(email.id)
-                    }
-                } else {
-                    list.insert(header, at: 0)
-                    list.sort { $0.date > $1.date }
-                    rows.added[folderID, default: []].append(email.id)
-                }
-                headersByFolderID[folderID] = list
-            }
-            rows.upserts.append(
-                JMAPEmailCacheUpsert(
-                    messageID: email.id,
-                    blobID: email.blobId,
-                    serverReceivedAt: email.receivedAt.flatMap(JMAPDateCoding.parse),
-                    activeFolderIDs: activeFolderIDs,
-                    headersByFolder: mappedHeadersByFolder
+                upserts.append(
+                    JMAPEmailCacheUpsert(
+                        messageID: email.id,
+                        blobID: email.blobId,
+                        serverReceivedAt: email.receivedAt.flatMap(JMAPDateCoding.parse),
+                        activeFolderIDs: folderIDs,
+                        headersByFolder: rows
+                    )
                 )
-            )
+            }
+        }
+    }
+
+    /// Files each email's in-memory rows under exactly its current mailboxes, and drops the emails that are gone.
+    /// Goes through each folder once. Call with `lock` held.
+    private func fileUnlocked(_ filing: EmailFiling) -> FolderRowChanges {
+        for id in filing.goneIDs {
+            emailsByID.removeValue(forKey: id)
+            bodiesByID.remove(id)
+            rawSourceDataByID.remove(id)
+        }
+        for email in filing.emails {
+            emailsByID[email.id] = email
+        }
+        var rows = FolderRowChanges()
+        let ids = filing.emails.map(\.id)
+        let affectedIDs = filing.goneIDs.union(ids)
+        guard !affectedIDs.isEmpty else { return rows }
+        for folderID in Set(headersByFolderID.keys).union(filing.headers.keys) {
+            let current = filing.headers[folderID] ?? [:]
+            // Taken out while it changes, so that the list is not copied.
+            var list = headersByFolderID.removeValue(forKey: folderID) ?? []
+            var updated: Set<String> = []
+            var unlisted = Set(current.keys)
+            var removed: [String] = []
+            for index in list.indices {
+                let id = list[index].id
+                guard affectedIDs.contains(id) else { continue }
+                guard let header = current[id] else {
+                    removed.append(id)
+                    continue
+                }
+                unlisted.remove(id)
+                if list[index] != header {
+                    list[index] = header
+                    updated.insert(id)
+                }
+            }
+            if !removed.isEmpty {
+                list.removeAll { affectedIDs.contains($0.id) && current[$0.id] == nil }
+                rows.removed[folderID] = removed
+            }
+            if !updated.isEmpty { rows.updated[folderID] = ids.filter(updated.contains) }
+            if !unlisted.isEmpty {
+                let added = ids.filter { unlisted.contains($0) }
+                list.insert(contentsOf: added.reversed().compactMap { current[$0] }, at: 0)
+                list.sort { $0.date > $1.date }
+                rows.added[folderID] = added
+            }
+            headersByFolderID[folderID] = list
         }
         return rows
     }

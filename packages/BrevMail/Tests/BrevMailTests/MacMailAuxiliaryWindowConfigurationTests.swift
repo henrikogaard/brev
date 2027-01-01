@@ -13,6 +13,7 @@
 #if os(macOS)
 import AppKit
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevThemes
 import SwiftUI
@@ -366,6 +367,30 @@ struct MacMailAuxiliaryWindowConfigurationTests {
         #expect(darkHostingView.appearance?.name == .aqua)
     }
 
+    @Test("typing replaces only compose toolbar buttons whose content changed")
+    @MainActor
+    func composeToolbarKeepsUnchangedButtons() throws {
+        let fixture = ComposeAcceleratorFixture(action: {})
+        defer { fixture.window.close() }
+        let toolbar = try #require(fixture.window.toolbar)
+        let send = MacComposeToolbarItemIdentifier.send
+        let more = MacComposeToolbarItemIdentifier.more
+        func update(sendEnabled: Bool, theme: BrevTheme = .brevMonoLight) -> Int {
+            let before = fixture.delegate.contentReplacementCount
+            fixture.delegate.updateContentViews(
+                [send: AnyView(Button("Send") {}.disabled(!sendEnabled)), more: AnyView(Text(verbatim: "More"))],
+                revisions: [send: [sendEnabled]], theme: theme, in: toolbar
+            )
+            return fixture.delegate.contentReplacementCount - before
+        }
+        #expect(update(sendEnabled: false) == 2)
+        // More has no revision, so it always follows the draft.
+        #expect(update(sendEnabled: false) == 1)
+        #expect(update(sendEnabled: true) == 2)
+        #expect(update(sendEnabled: true, theme: .brevMonoDark) == 2)
+        #expect(update(sendEnabled: true, theme: .brevMonoDark) == 1)
+    }
+
     @Test("compose toolbar Send item toggles prominent accent style with sendAction on macOS 26+")
     @MainActor
     func composeToolbarSendProminenceTracksSendAction() throws {
@@ -462,7 +487,7 @@ struct MacComposeWindowKeyboardTests {
                 onClose: close
             )
             view.inspection = { compose.mounted = $0 }
-            return AnyView(view.defaultAppStorage(defaults))
+            return AnyView(view.brevPreferenceStore(defaults))
         }
         let coordinator = MacMailAuxiliaryWindowPresenter.Coordinator(sheet: sheet, makeContent: content)
         coordinator.update(sheet: sheet, makeContent: content, theme: .brevMonoLight, ownerView: NSView())
@@ -490,17 +515,21 @@ struct MacComposeWindowKeyboardTests {
         #expect(mounted.currentErrorMessage == nil)
         #expect(compose.sheet == .compose)
         let id = mounted.currentDraft().id
-        #expect(try await backend.draft(for: id) == nil)
 
         let fileMenu = NSMenu()
         fileMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w").target = window
+        // Typed in the same turn as Command-W, so only closing can save it. On a slow machine the autosave may
+        // already have saved the rest.
+        #expect(window.makeFirstResponder(editor))
+        editor.setSelectedRange(NSRange(location: 2, length: 0))
+        try window.sendEvent(Self.key("!", code: 18, in: window))
         #expect(try fileMenu.performKeyEquivalent(with: Self.key("w", code: 13, modifiers: .command, in: window)))
         await wait(in: window) { compose.sheet == nil }
 
         #expect(compose.sheet == nil)
         #expect(!window.isVisible)
         let draft = try #require(await backend.draft(for: id))
-        #expect(draft.htmlBody.contains("Hi"))
+        #expect(draft.htmlBody.contains("Hi!"))
         #expect(draft.subject == "Offer")
     }
 

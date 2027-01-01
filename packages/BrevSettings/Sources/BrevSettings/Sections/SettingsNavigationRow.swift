@@ -135,7 +135,7 @@ private struct SettingsNavigationRowContent<Label: View>: View {
 #if os(macOS)
 /// The whole row is the button, up to the edges of the card.
 private struct SettingsPlainRowButton<Label: View>: View {
-    @AppStorage(MailboxViewPreferenceKey.listDensity) private var densityRaw = MailboxListDensity.platformDefault.rawValue
+    @BrevPreference(MailboxViewPreferenceKey.listDensity) private var densityRaw = MailboxListDensity.platformDefault.rawValue
     @Environment(\.brevTheme) private var theme
     @Environment(SettingsNavigationState.self) private var navigation: SettingsNavigationState?
     @State private var isHovered = false

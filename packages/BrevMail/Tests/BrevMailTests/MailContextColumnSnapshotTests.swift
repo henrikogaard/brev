@@ -38,7 +38,7 @@ struct MailContextColumnSnapshotTests {
             .frame(width: 6, height: 80)
             .background(BrevTheme.brevMonoLight.bgPrimary.color)
             .brevTheme(theme)
-            .defaultAppStorage(defaults)
+            .brevPreferenceStore(defaults)
         let host = NSHostingController(rootView: view)
         host.view.frame = CGRect(x: 0, y: 0, width: 6, height: 80)
         host.view.layoutSubtreeIfNeeded()

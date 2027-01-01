@@ -162,11 +162,53 @@ public enum ContactPresentation {
     /// Whether a contact matches a trimmed, case- and
     /// diacritic-insensitive query across the cached fields.
     public static func matches(_ contact: PIMContact, query: String) -> Bool {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return true }
-        return searchableText(of: contact).range(
-            of: trimmed,
-            options: [.caseInsensitive, .diacriticInsensitive]
-        ) != nil
+        guard let query = ContactSearchQuery(query) else { return true }
+        return ContactSearchText(contact).matches(query)
+    }
+}
+
+/// A search query prepared once for every contact it is compared with.
+struct ContactSearchQuery {
+    fileprivate let text: String
+    fileprivate let isASCII: Bool
+    /// Whether `NSString` finds every match that `String` does. It does for Latin letters, except that
+    /// `String` lets "ß" match more.
+    fileprivate let allowsQuickCheck: Bool
+
+    /// Nil when the query is blank and so matches every contact.
+    init?(_ query: String) {
+        text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        isASCII = text.utf8.allSatisfy { $0 < 0x80 }
+        allowsQuickCheck = text.unicodeScalars.allSatisfy {
+            (0x20 ... 0x7E).contains($0.value) || ((0xC0 ... 0x17F).contains($0.value) && $0 != "ß")
+        }
+    }
+}
+
+/// A contact's searchable text, kept between keystrokes.
+///
+/// Comparing a `String` is slow and most contacts don't match, so an `NSString` rules those out first.
+/// It also finds parts of a combined character, such as one person in a family emoji. `String` doesn't,
+/// and has the last word. Unchecked because `NSString(string:)` makes an immutable copy.
+struct ContactSearchText: @unchecked Sendable {
+    private static let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+
+    private let text: String
+    private let quickText: NSString
+    private let isASCII: Bool
+
+    init(_ contact: PIMContact) {
+        text = ContactPresentation.searchableText(of: contact)
+        quickText = NSString(string: text)
+        isASCII = text.utf8.allSatisfy { $0 < 0x80 }
+    }
+
+    func matches(_ query: ContactSearchQuery) -> Bool {
+        if query.allowsQuickCheck {
+            guard quickText.range(of: query.text, options: Self.options).location != NSNotFound else { return false }
+            if isASCII, query.isASCII { return true }
+        }
+        return text.range(of: query.text, options: Self.options) != nil
     }
 }

@@ -322,6 +322,17 @@ actor IMAPSMTPBackendState {
         )
     }
 
+    private var importMetrics: (metrics: LocalSearchIndexMetrics, readAt: ContinuousClock.Instant)?
+
+    func recordImportMetrics(_ metrics: LocalSearchIndexMetrics?) {
+        importMetrics = metrics.map { ($0, .now) }
+    }
+
+    func importMetrics(readWithin age: Duration) -> LocalSearchIndexMetrics? {
+        guard let importMetrics, importMetrics.readAt.duration(to: .now) < age else { return nil }
+        return importMetrics.metrics
+    }
+
     func syncHealthSnapshot() -> IMAPSyncHealthSnapshot {
         IMAPSyncHealthSnapshot(
             isConnected: connected,

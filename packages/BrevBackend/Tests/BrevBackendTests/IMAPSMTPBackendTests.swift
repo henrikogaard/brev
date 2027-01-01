@@ -2256,6 +2256,11 @@ struct IMAPSMTPBackendTests {
             messageID: "INBOX:43",
             folderID: "Archive"
         ) == nil)
+        let batch = await service.cachedMessageHeaders(
+            messageIDs: ["INBOX:43", "INBOX:404", "INBOX:43"], folderID: "INBOX"
+        )
+        #expect(batch.mapValues(\.subject) == ["INBOX:43": "Cached notification preview"])
+        #expect(await service.cachedMessageHeaders(messageIDs: ["INBOX:43"], folderID: "Archive").isEmpty)
     }
 
     @Test("first page messages return cached headers before IMAP listing completes")
@@ -2410,7 +2415,7 @@ struct IMAPSMTPBackendTests {
         // The background repair emits a `.messagesUpdated` event once it has
         // read the cached raw source, parsed the Date header, and written the
         // repaired snapshot back to the cache.
-        let event = try await nextIMAPEvent(from: stream, timeoutNanoseconds: 2_000_000_000)
+        let event = try await nextIMAPEvent(from: stream)
         #expect(event == .messagesUpdated(folderID: "INBOX", messageIDs: ["INBOX:16149"]))
         let repairedSnapshot = await headerCache.snapshot(
             accountID: Self.account.id,
@@ -2501,7 +2506,7 @@ struct IMAPSMTPBackendTests {
         )
         await sourceCache.releaseSource()
 
-        let event = try await nextIMAPEvent(from: stream, timeoutNanoseconds: 2_000_000_000)
+        let event = try await nextIMAPEvent(from: stream)
         #expect(event == .messagesUpdated(folderID: "INBOX", messageIDs: ["INBOX:16149"]))
 
         let repairedSnapshot = await headerCache.snapshot(
@@ -11736,7 +11741,7 @@ private actor BlockingMessageListingRecorder {
     /// off directly, so the wait is decided by the handshake rather than by how
     /// busy the cooperative pool happens to be. The timeout is only a backstop
     /// against a genuine hang, and is generous because it no longer races.
-    func waitUntilBlocked(timeoutNanoseconds: UInt64 = 5_000_000_000) async throws {
+    func waitUntilBlocked(timeoutNanoseconds: UInt64 = testHangLimitNanoseconds) async throws {
         if isBlocked { return }
         let timeout = Task { [weak self] in
             try? await Task.sleep(nanoseconds: timeoutNanoseconds)
@@ -11782,6 +11787,10 @@ private actor BlockingMessageListingRecorder {
         return page
     }
 }
+
+/// A wait ends as soon as its condition is met. This limit only stops a test that hangs, so it leaves room for a
+/// busy CI runner, where a few reconnect attempts can take several seconds.
+private let testHangLimitNanoseconds: UInt64 = 30_000_000_000
 
 private enum IMAPEventTimeout: Error {
     case timedOut
@@ -11832,7 +11841,7 @@ private actor AsyncGate {
 
 private func value<T: Sendable>(
     from task: Task<T, any Error>,
-    timeoutNanoseconds: UInt64 = 200_000_000
+    timeoutNanoseconds: UInt64 = testHangLimitNanoseconds
 ) async throws -> T {
     try await withThrowingTaskGroup(of: T.self) { group in
         group.addTask {
@@ -11870,7 +11879,7 @@ private func waitForIMAPHeaderSnapshot(
 
 private func nextIMAPEvent(
     from stream: AsyncStream<MailEvent>,
-    timeoutNanoseconds: UInt64 = 5_000_000_000
+    timeoutNanoseconds: UInt64 = testHangLimitNanoseconds
 ) async throws -> MailEvent? {
     try await withThrowingTaskGroup(of: MailEvent?.self) { group in
         group.addTask {
@@ -11894,7 +11903,7 @@ private func nextIMAPEvent(
 /// events skip past the progress noise with this.
 private func nextIMAPEventSkippingProgress(
     from stream: AsyncStream<MailEvent>,
-    timeoutNanoseconds: UInt64 = 5_000_000_000
+    timeoutNanoseconds: UInt64 = testHangLimitNanoseconds
 ) async throws -> MailEvent? {
     while true {
         let event = try await nextIMAPEvent(from: stream, timeoutNanoseconds: timeoutNanoseconds)
@@ -11906,7 +11915,7 @@ private func nextIMAPEventSkippingProgress(
 private func waitForSyncHealthError(
     from reporter: any SyncHealthReporting,
     sourceID: MailSourceID,
-    timeoutNanoseconds: UInt64 = 1_000_000_000
+    timeoutNanoseconds: UInt64 = testHangLimitNanoseconds
 ) async throws -> AccountSyncHealth {
     let startedAt = Date()
     while Date().timeIntervalSince(startedAt) < Double(timeoutNanoseconds) / 1_000_000_000 {
@@ -12230,11 +12239,6 @@ private actor MessageSourceByUIDRecorder {
 }
 
 private actor IMAPIdleEventRecorder {
-    /// A deadline, not a delay: the same budget `nextIMAPEvent` gives an
-    /// event. One second was too short on a loaded CI runner, where the
-    /// backend's resubscribe after a dropped stream can take longer.
-    private static let subscriptionTimeoutNanoseconds: UInt64 = 5_000_000_000
-
     private var continuation: AsyncThrowingStream<IMAPIdleEvent, any Error>.Continuation?
     private var subscriptionWaiter: CheckedContinuation<Void, Never>?
     private var subscriptions = 0
@@ -12254,7 +12258,7 @@ private actor IMAPIdleEventRecorder {
                 }
             }
             group.addTask {
-                try await Task.sleep(nanoseconds: Self.subscriptionTimeoutNanoseconds)
+                try await Task.sleep(nanoseconds: testHangLimitNanoseconds)
                 throw IMAPEventTimeout.timedOut
             }
             try await group.next()
@@ -12264,7 +12268,7 @@ private actor IMAPIdleEventRecorder {
 
     func waitUntilSubscriptionCount(_ count: Int) async throws {
         let startedAt = Date()
-        let timeout = Double(Self.subscriptionTimeoutNanoseconds) / 1_000_000_000
+        let timeout = Double(testHangLimitNanoseconds) / 1_000_000_000
         while subscriptions < count {
             guard Date().timeIntervalSince(startedAt) < timeout else {
                 throw IMAPEventTimeout.timedOut
@@ -12311,7 +12315,7 @@ private actor IMAPIdleFolderSubscriptionRecorder {
 
     func waitUntilFolderIDs(
         _ expectedFolderIDs: [String],
-        timeoutNanoseconds: UInt64 = 1_000_000_000
+        timeoutNanoseconds: UInt64 = testHangLimitNanoseconds
     ) async throws {
         let startedAt = Date()
         while folderIDs != expectedFolderIDs {
@@ -12342,7 +12346,7 @@ private actor PerFolderIdleEventRecorder {
     }
 
     func waitForOnlySubscription(to folderID: String) async throws -> Stream.Continuation {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .nanoseconds(Int64(testHangLimitNanoseconds))
         while ContinuousClock.now < deadline {
             if continuations.count == 1, let continuation = continuations[folderID] {
                 return continuation
@@ -12370,7 +12374,7 @@ private actor AutoFailingIMAPIdleEventRecorder {
 
     func waitUntilSubscriptionCount(
         _ count: Int,
-        timeoutNanoseconds: UInt64 = 5_000_000_000
+        timeoutNanoseconds: UInt64 = testHangLimitNanoseconds
     ) async throws {
         let startedAt = Date()
         while subscriptionTimes.count < count {
@@ -12420,7 +12424,7 @@ private actor OAuthRefreshingIMAPIdleEventRecorder {
 
     func waitUntilSubscriptionCount(
         _ count: Int,
-        timeoutNanoseconds: UInt64 = 5_000_000_000
+        timeoutNanoseconds: UInt64 = testHangLimitNanoseconds
     ) async throws {
         let startedAt = Date()
         while recordedCredentials.count < count {

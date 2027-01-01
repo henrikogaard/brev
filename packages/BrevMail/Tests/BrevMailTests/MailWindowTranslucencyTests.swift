@@ -61,13 +61,13 @@ struct MailWindowTranslucencyTests {
         .background(
             BrevWindowSurfaceBackground(role: .mainWindow)
                 .ignoresSafeArea()
-                .defaultAppStorage(defaults)
+                .brevPreferenceStore(defaults)
         )
         .background(
             BrevWindowTranslucencyConfigurator(windowRole: .mainWindow)
-                .defaultAppStorage(defaults)
+                .brevPreferenceStore(defaults)
         )
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
 
         let host = NSHostingView(rootView: splitViewScene)
         host.frame = NSRect(x: 0, y: 0, width: 960, height: 600)
@@ -196,7 +196,7 @@ struct MailWindowTranslucencyTests {
             .frame(width: 200, height: 200)
             .brevTheme(.brevMonoGrey)
             .background(Color(nsColor: .magenta))
-            .defaultAppStorage(defaults)
+            .brevPreferenceStore(defaults)
 
         let host = NSHostingController(rootView: pane)
         host.view.frame = NSRect(x: 0, y: 0, width: 200, height: 200)

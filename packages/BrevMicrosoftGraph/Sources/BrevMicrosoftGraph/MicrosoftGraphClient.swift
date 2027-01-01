@@ -460,6 +460,14 @@ public protocol MicrosoftGraphClientProtocol: Sendable {
     /// Permanently deletes a message.
     func deleteMessage(id: String, scope: MicrosoftGraphMailboxScope) async throws
 
+    /// Applies one change to several messages and returns one outcome per message, in the order of `messageIDs`.
+    /// A message that fails does not stop the others. The IDs must be unique.
+    func changeMessages(
+        _ messageIDs: [String],
+        _ change: MicrosoftGraphMessageChange,
+        scope: MicrosoftGraphMailboxScope
+    ) async -> [MicrosoftGraphMessageChangeOutcome]
+
     /// Creates a draft message via `POST /messages`.
     func createDraft(
         _ payload: MicrosoftGraphDraftPayload,
@@ -528,6 +536,60 @@ public protocol MicrosoftGraphClientProtocol: Sendable {
     func deleteCategory(id: String, scope: MicrosoftGraphMailboxScope) async throws
 }
 
+/// One change that `MicrosoftGraphClientProtocol.changeMessages` applies to every message it is given.
+public enum MicrosoftGraphMessageChange: Sendable, Equatable {
+    /// A partial `PATCH` update.
+    case update(MicrosoftGraphMessagePatch)
+    /// A move to the folder, which gives the message a new Exchange ID.
+    case move(destinationFolderID: String)
+    /// A copy to the folder.
+    case copy(destinationFolderID: String)
+    /// A permanent delete.
+    case delete
+}
+
+/// The moved or copied message, `nil` after an update or a delete, or why the message was not changed.
+public typealias MicrosoftGraphMessageChangeOutcome = Result<MicrosoftGraphMessage?, any Error>
+
+public extension MicrosoftGraphClientProtocol {
+    /// Provides one request per message for clients without batching.
+    func changeMessages(
+        _ messageIDs: [String],
+        _ change: MicrosoftGraphMessageChange,
+        scope: MicrosoftGraphMailboxScope
+    ) async -> [MicrosoftGraphMessageChangeOutcome] {
+        var outcomes: [MicrosoftGraphMessageChangeOutcome] = []
+        for id in messageIDs {
+            await outcomes.append(changeMessage(id, change, scope: scope))
+        }
+        return outcomes
+    }
+
+    /// Applies `change` to one message in a request of its own.
+    internal func changeMessage(
+        _ id: String,
+        _ change: MicrosoftGraphMessageChange,
+        scope: MicrosoftGraphMailboxScope
+    ) async -> MicrosoftGraphMessageChangeOutcome {
+        do {
+            switch change {
+            case .update(let patch):
+                try await updateMessage(id: id, patch: patch, scope: scope)
+                return .success(nil)
+            case .move(let folderID):
+                return try await .success(moveMessage(id: id, destinationFolderID: folderID, scope: scope))
+            case .copy(let folderID):
+                return try await .success(copyMessage(id: id, destinationFolderID: folderID, scope: scope))
+            case .delete:
+                try await deleteMessage(id: id, scope: scope)
+                return .success(nil)
+            }
+        } catch {
+            return .failure(error)
+        }
+    }
+}
+
 // MARK: - Graph REST client
 
 /// Strict-HTTPS Microsoft Graph v1.0 REST client with bearer refresh retry, bounded 429 backoff,
@@ -559,6 +621,8 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
 
     private static let messageBodySelectFields = messageHeaderSelectFields + ",body,internetMessageHeaders"
     private static let maxPaginationPages = 100
+    /// The most requests Graph accepts in one JSON batch.
+    static let maxBatchSize = 20
 
     private let baseURL: URL
     private let transport: any MicrosoftGraphHTTPTransport
@@ -961,6 +1025,25 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
         _ = try await performAuthenticatedRequest(url: url, method: "DELETE")
     }
 
+    /// Applies one change to several messages through JSON batching (`POST /$batch`), at most 20 per request.
+    /// The batches run one after another, because Exchange runs only four requests per mailbox at a time.
+    public func changeMessages(
+        _ messageIDs: [String],
+        _ change: MicrosoftGraphMessageChange,
+        scope: MicrosoftGraphMailboxScope = .me
+    ) async -> [MicrosoftGraphMessageChangeOutcome] {
+        var outcomes: [MicrosoftGraphMessageChangeOutcome] = []
+        for start in stride(from: 0, to: messageIDs.count, by: Self.maxBatchSize) {
+            let batch = Array(messageIDs[start ..< min(start + Self.maxBatchSize, messageIDs.count)])
+            if batch.count == 1 {
+                await outcomes.append(changeMessage(batch[0], change, scope: scope))
+            } else {
+                await outcomes.append(contentsOf: sendBatch(batch, change, scope: scope))
+            }
+        }
+        return outcomes
+    }
+
     // MARK: Drafts & send
 
     /// Creates a draft message via `POST /messages`.
@@ -1284,6 +1367,142 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
                 throw MicrosoftGraphError.deliveryOutcomeUnknown
             }
             throw mapErrorResponse(response, requestedURL: validatedURL)
+        }
+    }
+
+    /// Sends one JSON batch. Graph answers 200 for the batch itself and gives every message its own status, so
+    /// expired tokens and throttling are handled per message, by sending only those messages again.
+    private func sendBatch(
+        _ messageIDs: [String],
+        _ change: MicrosoftGraphMessageChange,
+        scope: MicrosoftGraphMailboxScope
+    ) async -> [MicrosoftGraphMessageChangeOutcome] {
+        var outcomes: [Int: MicrosoftGraphMessageChangeOutcome] = [:]
+        var pending = Array(messageIDs.indices)
+        var didRefreshAfter401 = false
+        var rateLimitAttempt = 0
+        do {
+            let requests = try messageIDs.map { try batchedRequest(for: $0, change, scope: scope) }
+            while !pending.isEmpty {
+                let responses = try await exchangeBatch(pending.map { ($0, requests[$0]) })
+                var expired: [Int] = []
+                var throttled: [Int] = []
+                var longestRetryAfter: TimeInterval?
+                for index in pending {
+                    guard let response = responses[index] else {
+                        outcomes[index] = .failure(MicrosoftGraphError.invalidResponse)
+                        continue
+                    }
+                    if response.statusCode == 401, !didRefreshAfter401 {
+                        expired.append(index)
+                    } else if response.statusCode == 429, rateLimitAttempt < maxRateLimitRetries {
+                        throttled.append(index)
+                        longestRetryAfter = [longestRetryAfter, response.retryAfterSeconds()].compactMap(\.self).max()
+                    } else {
+                        outcomes[index] = batchedOutcome(of: change, response, requestedURL: requests[index].url)
+                    }
+                }
+                if !expired.isEmpty {
+                    didRefreshAfter401 = true
+                    _ = try await fetchAccessToken(forceRefresh: true)
+                }
+                if !throttled.isEmpty {
+                    let backoff = longestRetryAfter ?? TimeInterval(1 << rateLimitAttempt)
+                    rateLimitAttempt += 1
+                    try await sleep(min(max(0, backoff), maxRetryAfterSeconds))
+                }
+                pending = expired + throttled
+            }
+        } catch {
+            // Messages that already have an answer keep it.
+            for index in messageIDs.indices where outcomes[index] == nil {
+                outcomes[index] = .failure(error)
+            }
+        }
+        return messageIDs.indices.map { outcomes[$0] ?? .failure(MicrosoftGraphError.invalidResponse) }
+    }
+
+    private func batchedRequest(
+        for messageID: String,
+        _ change: MicrosoftGraphMessageChange,
+        scope: MicrosoftGraphMailboxScope
+    ) throws -> MicrosoftGraphHTTPRequest {
+        let encodedID = MicrosoftGraphURLValidator.percentEncodePathSegment(messageID)
+        let path = try "\(scopePathPrefix(for: scope))/messages/\(encodedID)"
+        let headers = ["Accept": "application/json", "Content-Type": "application/json"]
+        switch change {
+        case .update(let patch):
+            return try MicrosoftGraphHTTPRequest(
+                url: endpointURL(path: path), method: "PATCH", headers: headers, body: JSONEncoder().encode(patch)
+            )
+        case .move(let folderID), .copy(let folderID):
+            let action = if case .move = change { "move" } else { "copy" }
+            return try MicrosoftGraphHTTPRequest(
+                url: endpointURL(path: "\(path)/\(action)"), method: "POST", headers: headers,
+                body: JSONEncoder().encode(MicrosoftGraphMoveCopyRequest(destinationId: folderID))
+            )
+        case .delete:
+            return try MicrosoftGraphHTTPRequest(url: endpointURL(path: path), method: "DELETE")
+        }
+    }
+
+    /// Posts `requests` as one batch and returns the answers by index. Graph may answer in any order.
+    private func exchangeBatch(
+        _ requests: [(index: Int, request: MicrosoftGraphHTTPRequest)]
+    ) async throws -> [Int: MicrosoftGraphHTTPResponse] {
+        // URLs inside a batch are relative to the API version.
+        let versionPath = try endpointURL(path: "/").path(percentEncoded: true)
+        let items: [[String: Any]] = try requests.map { index, request in
+            var item: [String: Any] = [
+                "id": String(index),
+                "method": request.method,
+                "url": "/" + request.url.path(percentEncoded: true).dropFirst(versionPath.count)
+            ]
+            if let body = request.body {
+                item["headers"] = request.headers
+                item["body"] = try JSONSerialization.jsonObject(with: body)
+            }
+            return item
+        }
+        let answer = try await performAuthenticatedRequest(
+            url: endpointURL(path: "/$batch"),
+            method: "POST",
+            extraHeaders: ["Accept": "application/json", "Content-Type": "application/json"],
+            body: JSONSerialization.data(withJSONObject: ["requests": items])
+        )
+        guard let envelope = try? JSONSerialization.jsonObject(with: answer.body) as? [String: Any],
+              let answers = envelope["responses"] as? [[String: Any]]
+        else { throw MicrosoftGraphError.invalidResponse }
+        let urls = Dictionary(requests.map { ($0.index, $0.request.url) }, uniquingKeysWith: { first, _ in first })
+        var responses: [Int: MicrosoftGraphHTTPResponse] = [:]
+        for answer in answers {
+            guard let index = (answer["id"] as? String).flatMap(Int.init), let url = urls[index],
+                  let status = answer["status"] as? Int else { continue }
+            let headers = (answer["headers"] as? [String: Any] ?? [:]).mapValues { "\($0)" }
+            let body = try (answer["body"] as? [String: Any]).map { try JSONSerialization.data(withJSONObject: $0) }
+            responses[index] = MicrosoftGraphHTTPResponse(
+                statusCode: status, headers: headers, body: body ?? Data(), finalURL: url
+            )
+        }
+        return responses
+    }
+
+    private func batchedOutcome(
+        of change: MicrosoftGraphMessageChange,
+        _ response: MicrosoftGraphHTTPResponse,
+        requestedURL: URL
+    ) -> MicrosoftGraphMessageChangeOutcome {
+        guard (200 ... 299).contains(response.statusCode) else {
+            return .failure(mapErrorResponse(response, requestedURL: requestedURL))
+        }
+        switch change {
+        case .update, .delete:
+            return .success(nil)
+        case .move, .copy:
+            guard let message = try? JSONDecoder().decode(MicrosoftGraphMessage.self, from: response.body) else {
+                return .failure(MicrosoftGraphError.invalidResponse)
+            }
+            return .success(message)
         }
     }
 

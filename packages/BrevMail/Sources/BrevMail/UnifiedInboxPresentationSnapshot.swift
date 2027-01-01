@@ -53,15 +53,57 @@ final class UnifiedInboxPresentationSnapshotCache {
         items: [UnifiedInboxItem],
         build: () -> UnifiedInboxPresentationSnapshot
     ) -> UnifiedInboxPresentationSnapshot {
-        if self.key == key, let storedItems = self.items,
-           items.sharesRetainedBuffer(with: storedItems), let value {
-            return value
+        if self.key == key, let storedItems = self.items, let value {
+            if items.sharesRetainedBuffer(with: storedItems) { return value }
+            if let patched = Self.patched(value, key: key, from: storedItems, to: items) {
+                self.items = items
+                self.value = patched
+                return patched
+            }
         }
         let value = build()
         self.key = key
         self.items = items
         self.value = value
         return value
+    }
+
+    /// Opening a message marks it read. That changes one row, not which rows are listed or
+    /// their order, so reuse the sort, conversations and sections. Returns nil when any other
+    /// field changed or the current filter or sort depends on the edit.
+    private static func patched(
+        _ snapshot: UnifiedInboxPresentationSnapshot,
+        key: Key,
+        from old: [UnifiedInboxItem],
+        to new: [UnifiedInboxItem]
+    ) -> UnifiedInboxPresentationSnapshot? {
+        guard old.count == new.count, key.savedSearchQuery == nil else { return nil }
+        let readIsStructural = key.mailboxFilter.activeFilters.contains(.unread) || key.mailboxSortOrder == .unreadFirst
+        let flagIsStructural = key.mailboxFilter.activeFilters.contains(.flagged) || key.mailboxSortOrder == .flaggedFirst
+        var changes: [SourceMessageID: MessageHeader] = [:]
+        var unreadDelta = 0
+        for index in new.indices where old[index] != new[index] {
+            var expected = old[index]
+            let header = new[index].header
+            if expected.header.isRead != header.isRead {
+                guard !readIsStructural else { return nil }
+                unreadDelta += header.isRead ? -1 : 1
+                expected.header.isRead = header.isRead
+            }
+            if expected.header.isFlagged != header.isFlagged || expected.header.flagColor != header.flagColor {
+                guard !flagIsStructural else { return nil }
+                expected.header.isFlagged = header.isFlagged
+                expected.header.flagColor = header.flagColor
+            }
+            if expected.header.snippet != header.snippet {
+                // Preview text can decide the inbox category.
+                guard key.activeInboxCategory == .all else { return nil }
+                expected.header.snippet = header.snippet
+            }
+            guard expected == new[index] else { return nil }
+            changes[SourceMessageID(sourceID: expected.sourceID, messageID: header.id)] = header
+        }
+        return changes.isEmpty ? snapshot : snapshot.updatingHeaders(changes, unreadDelta: unreadDelta)
     }
 }
 
@@ -100,6 +142,19 @@ struct UnifiedInboxPresentationSnapshot {
 
         init(_ items: [UnifiedInboxItem]) {
             pending = items
+        }
+
+        /// The same order with edited headers, split again only where a mailbox changed.
+        init(_ previous: NavigationCache, items: [UnifiedInboxItem], changes: [SourceMessageID: MessageHeader]) {
+            guard previous.pending == nil else {
+                pending = items
+                return
+            }
+            headersBySource = previous.headersBySource
+            for (sourceID, changed) in Dictionary(grouping: changes, by: \.key.sourceID) {
+                let headers = Dictionary(uniqueKeysWithValues: changed.map { ($0.key.messageID, $0.value) })
+                headersBySource[sourceID] = headersBySource[sourceID]?.map { headers[$0.id] ?? $0 }
+            }
         }
     }
 
@@ -185,6 +240,69 @@ struct UnifiedInboxPresentationSnapshot {
             },
             canExpand: { (threadCounts[$0] ?? 1) > 1 }
         )
+    }
+
+    /// A copy with edited headers and the same rows, order, conversations and sections.
+    fileprivate func updatingHeaders(
+        _ changes: [SourceMessageID: MessageHeader], unreadDelta: Int
+    ) -> UnifiedInboxPresentationSnapshot {
+        let messageIDs = Set(changes.keys.map(\.messageID))
+        func patch(_ items: [UnifiedInboxItem]) -> [UnifiedInboxItem] {
+            var copy = items
+            for index in items.indices where messageIDs.contains(items[index].header.id) {
+                let id = SourceMessageID(sourceID: items[index].sourceID, messageID: items[index].header.id)
+                if let header = changes[id] { copy[index].header = header }
+            }
+            return copy
+        }
+        let eligible = patch(itemsByThreadKey.rows)
+        let patched = UnifiedInboxPresentationSnapshot(
+            visibleItems: patch(visibleItems),
+            dateSections: dateSections.map { section in
+                UnifiedInboxDateSection(
+                    title: section.title, totalCount: section.totalCount,
+                    isCollapsed: section.isCollapsed, visibleItems: patch(section.visibleItems)
+                )
+            },
+            pinnedMessageIDs: pinnedMessageIDs,
+            threadCounts: threadCounts,
+            unreadItemCount: max(0, unreadItemCount + unreadDelta),
+            pinnedItemCount: pinnedItemCount,
+            itemsByThreadKey: itemsByThreadKey.replacingSource(eligible),
+            navigation: NavigationCache(navigation, items: eligible, changes: changes),
+            visibleIndexesByItemID: visibleIndexesByItemID,
+            selectionProjection: selectionProjection
+        )
+        #if os(macOS)
+        // Arrow keys and automatic read marks alternate, so keep the row order between them.
+        patched.keyboard.keys = keyboard.keys
+        patched.keyboard.order = keyboard.order?.updatingHeaders(changes)
+        #endif
+        return patched
+    }
+
+    private init(
+        visibleItems: [UnifiedInboxItem],
+        dateSections: [UnifiedInboxDateSection],
+        pinnedMessageIDs: Set<MessageHeader.ID>,
+        threadCounts: [String: Int],
+        unreadItemCount: Int,
+        pinnedItemCount: Int,
+        itemsByThreadKey: MailThreadIndex<UnifiedInboxItem>,
+        navigation: NavigationCache,
+        visibleIndexesByItemID: [UnifiedInboxItem.ID: Int],
+        selectionProjection: MessageListSelectionProjection<SourceMessageID>
+    ) {
+        self.visibleItems = visibleItems
+        self.dateSections = dateSections
+        self.pinnedMessageIDs = pinnedMessageIDs
+        self.threadCounts = threadCounts
+        self.unreadItemCount = unreadItemCount
+        self.pinnedItemCount = pinnedItemCount
+        self.itemsByThreadKey = itemsByThreadKey
+        self.navigation = navigation
+        self.visibleIndexesByItemID = visibleIndexesByItemID
+        self.selectionProjection = selectionProjection
     }
 
     @MainActor
@@ -348,6 +466,21 @@ final class UnifiedInboxKeyboardOrder {
     init(model: MessageListThreadKeyboardModel<UnifiedInboxItem.ID>, items: [UnifiedInboxItem]) {
         self.model = model
         itemsByID = Dictionary(items.map { ($0.id, $0) }) { first, _ in first }
+    }
+
+    private init(_ previous: UnifiedInboxKeyboardOrder, changes: [SourceMessageID: MessageHeader]) {
+        model = previous.model
+        var items = previous.itemsByID
+        for (id, header) in changes {
+            let key = "\(id.sourceID.accountID):\(id.sourceID.mailboxID):\(id.messageID)"
+            items[key]?.header = header
+        }
+        itemsByID = items
+    }
+
+    /// The same row order with edited headers.
+    func updatingHeaders(_ changes: [SourceMessageID: MessageHeader]) -> UnifiedInboxKeyboardOrder {
+        UnifiedInboxKeyboardOrder(self, changes: changes)
     }
 
     func item(for id: UnifiedInboxItem.ID?) -> UnifiedInboxItem? {

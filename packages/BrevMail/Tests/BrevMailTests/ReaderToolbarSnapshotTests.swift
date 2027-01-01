@@ -57,7 +57,7 @@ struct ReaderToolbarSnapshotTests {
         let root = BrevMailRootView(
             testingBackend: MockBackend(), navigation: navigation, settingsStore: SettingsPersistenceStore(defaults: defaults)
         )
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
         .brevTheme(compact ? .brevMonoDark : .brevPaper)
         .environment(\.locale, .init(identifier: "nb_NO"))
         let host = NSHostingController(rootView: Self.mailWindow(root))
@@ -160,7 +160,7 @@ struct ReaderToolbarSnapshotTests {
             settingsStore: SettingsPersistenceStore(defaults: defaults)
         )
         .brevTheme(theme)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
         .environment(\.colorScheme, theme.mode.colorScheme)
         let host = NSHostingController(rootView: Self.mailWindow(root))
         host.sceneBridgingOptions = [.toolbars]

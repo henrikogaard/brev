@@ -75,7 +75,7 @@ struct MegaThreadConversationSnapshotTests {
         .environment(\.colorScheme, theme.mode.colorScheme)
         .environment(\.locale, Locale(identifier: isNorwegian ? "nb_NO" : "en_US"))
         .htmlBodyRenderTarget(.staticSnapshot)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
 
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
@@ -170,7 +170,7 @@ struct MegaThreadConversationSnapshotTests {
         .environment(\.colorScheme, isDark ? .dark : .light)
         .environment(\.locale, Locale(identifier: isNorwegian ? "nb_NO" : "en_US"))
         .htmlBodyRenderTarget(.staticSnapshot)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
 
         let host = UIHostingController(rootView: view)
         host.overrideUserInterfaceStyle = isDark ? .dark : .light

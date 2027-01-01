@@ -341,6 +341,7 @@ public actor PIMContactSyncService {
                 result,
                 for: source,
                 scope: source.id,
+                isFirstSync: cursor == nil,
                 scopeFilter: { _ in true }
             )
             summary.syncedScopes += 1
@@ -483,6 +484,7 @@ public actor PIMContactSyncService {
             result,
             for: source,
             scope: collection.id,
+            isFirstSync: cursor == nil,
             scopeFilter: { $0.collectionID == collection.id }
         )
     }
@@ -495,6 +497,7 @@ public actor PIMContactSyncService {
         _ result: PIMContactSyncResult,
         for source: PIMSource,
         scope: String,
+        isFirstSync: Bool,
         scopeFilter: (PIMContact) -> Bool
     ) async throws -> (upserted: Int, removed: Int) {
         let all = try await contactStore.contacts(for: source.id)
@@ -522,11 +525,14 @@ public actor PIMContactSyncService {
             incoming: result.contacts
         )
 
-        try await contactStore.saveContacts(
-            outOfScope + mergedInScope,
-            for: source.id
-        )
-        NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
+        // An unchanged generation is already on disk. The first one is
+        // always written, so an empty address book has a cache too.
+        if mergedInScope != inScope || isFirstSync {
+            try await contactStore.saveContacts(
+                outOfScope + mergedInScope,
+                for: source.id
+            )
+        }
         try await cursorStore.saveCursor(
             PIMContactSyncCursor(
                 scope: scope,

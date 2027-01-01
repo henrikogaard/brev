@@ -35,7 +35,7 @@ struct MailboxListDensityTests {
         let host = NSHostingView(rootView: Text("Mailbox settings")
             .brevFont(.body)
             .fixedSize()
-            .defaultAppStorage(defaults))
+            .brevPreferenceStore(defaults))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 100),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host

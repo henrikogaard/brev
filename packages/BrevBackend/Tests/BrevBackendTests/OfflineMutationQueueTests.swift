@@ -316,6 +316,71 @@ struct OfflineMutationQueueTests {
         #expect(!encoded.contains("secret body"))
     }
 
+    @Test("reading conflicts does not write, and an empty list leaves no key")
+    func conflictReadsDoNotWrite() async throws {
+        let suite = "OfflineConflictReadTests-\(UUID().uuidString)"
+        let defaults = try #require(WriteCountingDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = UserDefaultsMutationConflictStore(defaults: defaults, storageKey: "conflicts")
+        let conflict = MutationConflict(
+            mutation: PendingMutation(kind: .delete, messageIDs: ["INBOX:1"]), reason: .targetMissing, message: "Gone"
+        )
+        try await store.append([conflict])
+        let writes = defaults.writeCount
+        for _ in 0 ..< 3 {
+            #expect(try await store.conflicts() == [conflict])
+        }
+        #expect(defaults.writeCount == writes)
+
+        try await store.remove(id: conflict.id)
+        #expect(defaults.object(forKey: "conflicts") == nil)
+
+        // Older versions kept an empty list. It goes away at the first read.
+        defaults.set(Data("[]".utf8), forKey: "conflicts")
+        #expect(try await store.conflicts().isEmpty)
+        #expect(defaults.object(forKey: "conflicts") == nil)
+        let settled = defaults.writeCount
+        #expect(try await store.conflicts().isEmpty)
+        #expect(defaults.writeCount == settled)
+    }
+
+    @Test("a stored draft text is removed once and not written again")
+    func legacyConflictIsRewrittenOnce() async throws {
+        let suite = "OfflineConflictRewriteTests-\(UUID().uuidString)"
+        let defaults = try #require(WriteCountingDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let draft = try String(decoding: JSONEncoder().encode(Draft(id: "old", subject: "secret subject")), as: UTF8.self)
+        let legacy = """
+        [{"id":"00000000-0000-0000-0000-000000000001","reason":"retriesExhausted","message":"retry","detectedAt":0,\
+        "mutation":{"id":"00000000-0000-0000-0000-000000000002","kind":{"send":{"draft":\(draft)}},\
+        "messageIDs":[],"createdAt":0,"attempt":0}}]
+        """
+        defaults.set(Data(legacy.utf8), forKey: "conflicts")
+        let store = UserDefaultsMutationConflictStore(defaults: defaults, storageKey: "conflicts")
+        #expect(try await store.conflicts().count == 1)
+        let stored = try #require(defaults.data(forKey: "conflicts"))
+        #expect(!String(decoding: stored, as: UTF8.self).contains("secret subject"))
+        let writes = defaults.writeCount
+        #expect(try await store.conflicts().count == 1)
+        #expect(defaults.writeCount == writes)
+    }
+
+    @Test("an emptied queue leaves no key, and reading it does not write")
+    func emptyQueueRemovesKey() async throws {
+        let suite = "OfflineQueueReadTests-\(UUID().uuidString)"
+        let defaults = try #require(WriteCountingDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let queue = UserDefaultsMutationQueue(defaults: defaults, storageKey: "queue")
+        let mutation = PendingMutation(kind: .delete, messageIDs: ["INBOX:1"])
+        try await queue.enqueue(mutation)
+        let writes = defaults.writeCount
+        #expect(try await queue.pending() == [mutation])
+        #expect(defaults.writeCount == writes)
+        try await queue.remove(id: mutation.id)
+        #expect(defaults.object(forKey: "queue") == nil)
+        #expect(try await queue.pending().isEmpty)
+    }
+
     @Test("clearing pending mutations also clears stored conflicts")
     func clearingPendingMutationsAlsoClearsStoredConflicts() async throws {
         let suite = "OfflineQueueStorageTests-\(UUID().uuidString)"
@@ -347,5 +412,19 @@ struct OfflineMutationQueueTests {
 
         #expect(try await queue.pending().isEmpty)
         #expect(try await conflictStore.conflicts().isEmpty)
+    }
+}
+
+private final class WriteCountingDefaults: UserDefaults, @unchecked Sendable {
+    private(set) var writeCount = 0
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        writeCount += 1
+        super.set(value, forKey: defaultName)
+    }
+
+    override func removeObject(forKey defaultName: String) {
+        writeCount += 1
+        super.removeObject(forKey: defaultName)
     }
 }

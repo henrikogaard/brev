@@ -12,6 +12,7 @@
 
 #if os(iOS)
 import BrevAI
+import BrevDesign
 @testable import BrevSettings
 import BrevThemes
 import SwiftUI
@@ -80,7 +81,7 @@ struct PrivacyOnboardingAXLLayoutIOSTests {
         .brevTheme(.brevMonoLight)
         .environment(\.colorScheme, .light)
         .environment(\.dynamicTypeSize, layoutCase.dynamicTypeSize)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
 
         let host = UIHostingController(rootView: view)
         let window = UIWindow(frame: CGRect(origin: .zero, size: layoutCase.viewport))

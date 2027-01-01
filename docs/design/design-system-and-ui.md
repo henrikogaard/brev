@@ -37,11 +37,17 @@ A SwiftUI `List` renders all its prepared rows again for every change to it, abo
 - Use `mailRowMenu` instead of `contextMenu` on the rows of a `List`. On macOS 27 AppKit asks the clicked row for its menu on every click, and SwiftUI then builds all of it. There, a plain click leaves one untitled item in the menu. Older systems get the full menu as before. A right-click builds the menu first. The keyboard and accessibility tools send no mouse event, so there it is filled as it opens.
 - A row has one AppKit view behind it (`MessageListRowTracking`) for its place and the pointer, and lays out its first line with `MessageListSenderLine` instead of `ViewThatFits`.
 - On macOS, older mail that arrives while the list moves waits for a pause, or until half a screen is left (`waitForScrollToPause`).
+- Read a setting with `@BrevPreference`, never `@AppStorage`. With a dot in its key, `@AppStorage` updates its view on every write to `UserDefaults`, whatever the key. `@BrevPreference` updates it only when its own value changes. Tests and previews set the store with `brevPreferenceStore(_:)`.
+- When only read marks, flags or previews change, both lists put the new values into the rows they have (`MailThreadIndex.replacingSource`, the cache in `UnifiedInboxPresentationSnapshot`). Anything that can change the order, grouping or filter builds the list again. Tests compare the two results.
+- The conversations behind snoozed mail are worked out only for a mailbox that has a snoozed conversation, and are kept when mail is only marked or flagged.
+- The Mac compose window replaces a toolbar button only when what it shows has changed (`updateContentViews(_:revisions:theme:in:)`). Buttons call the newest action, so an old one never sends an old draft.
+- The composer turns the draft into HTML after a pause that grows with what the last time cost. Send and Save do it first, without waiting.
 
 ## Sender Avatars (Relaxed from Former ADR-0003)
 
 - Cascading resolution chain in `packages/BrevAvatars/`: **Apple Contacts (opt-in) → in-memory cache → BIMI → Domain favicon → Gravatar → themed initials**.
 - **SVG safety:** BIMI SVG payloads referencing external images/stylesheets are rejected before rendering so an avatar fetch can never leak secondary requests.
+- The avatar cache on disk is pruned to 64 MB, oldest first.
 - **Relaxed default posture:** Keep **Gravatar** (which hashes sender email addresses to a third party) strictly opt-in, and surface clear first-run opt-in toggles in the **Privacy Choices** walkthrough (re-openable anytime from **Settings → Privacy → Review Privacy Choices…**) separating the domain-only sources **Company logos (BIMI)** and **Website icons** from **Gravatar** so users can opt into richer sender logos without flipping any zero-network default silently.
 
 ## Multi-Source Workspace & Platform Ergonomics

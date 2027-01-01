@@ -1019,7 +1019,7 @@ struct OnDeviceThreadTriageStoreTests {
             )
             .frame(width: 600, height: 320)
             .brevTheme(.brevMonoLight)
-            .defaultAppStorage(defaults)
+            .brevPreferenceStore(defaults)
         )
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 600, height: 320),
@@ -1111,7 +1111,7 @@ struct OnDeviceThreadTriageStoreTests {
         )
         .frame(width: 600, height: 320)
         .brevTheme(.brevMonoLight)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
 
         // Opting out in UserDefaults clears cached insights across both surfaces immediately

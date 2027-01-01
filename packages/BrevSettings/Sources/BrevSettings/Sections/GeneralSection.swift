@@ -23,7 +23,7 @@ struct GeneralSection: View {
     @StoredSettings private var preferenceSync: PreferenceSyncSettings
     @StoredSettings private var updates: UpdateSettings
     #if os(macOS)
-    @AppStorage(MailKeyboardPreferences.singleKeyShortcuts) private var singleKeyShortcuts = true
+    @BrevPreference(MailKeyboardPreferences.singleKeyShortcuts) private var singleKeyShortcuts = true
     @State private var loginItem = LaunchAtLoginController()
     @State private var loginItemStatus: SMAppService.Status = .notRegistered
     @State private var checksMailByHand = false
@@ -172,7 +172,7 @@ struct GeneralSection: View {
 
 /// Picks 12 or 24 hours, for every time Brev shows.
 struct ClockFormatSettingsRow: View {
-    @AppStorage private var clockFormat: CalendarClockFormat
+    @BrevPreference private var clockFormat: CalendarClockFormat
 
     /// The Mac's menu shows the choice itself.
     private static func selectionTitle(_ format: CalendarClockFormat) -> String? {
@@ -184,7 +184,7 @@ struct ClockFormatSettingsRow: View {
     }
 
     init(settingsStore: SettingsPersistenceStore = .standard) {
-        _clockFormat = AppStorage(
+        _clockFormat = BrevPreference(
             wrappedValue: .system, CalendarClockFormat.key, store: settingsStore.defaults
         )
     }

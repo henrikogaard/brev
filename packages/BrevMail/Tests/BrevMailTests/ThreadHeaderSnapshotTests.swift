@@ -69,7 +69,7 @@ struct ThreadHeaderSnapshotTests {
         .environment(\.colorScheme, theme.mode.colorScheme)
         .environment(\.locale, Locale(identifier: "en_US"))
         .htmlBodyRenderTarget(.staticSnapshot)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: theme.mode.colorScheme == .dark ? .darkAqua : .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: width, height: height)

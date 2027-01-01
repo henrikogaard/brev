@@ -1093,6 +1093,8 @@ actor CountingAcceleratedGmailStore: GmailReadCacheStore, GmailStoreAcceleratedR
     private(set) var accountScanCount = 0
     private(set) var newestCachedMessagesCallCount = 0
     private(set) var cachedBodiesCallCount = 0
+    private(set) var labelReadCount = 0
+    private(set) var batchReadCount = 0
     private var failCachedBodies = false
     func setFailCachedBodies(_ fail: Bool) { failCachedBodies = fail }
     private var beforeNextDeltaHook: (@Sendable () async throws -> Void)?
@@ -1152,7 +1154,11 @@ actor CountingAcceleratedGmailStore: GmailReadCacheStore, GmailStoreAcceleratedR
         try await base.message(accountID: accountID, messageID: messageID)
     }
 
-    func labels(accountID: String) async throws -> [GmailLabel] { try await base.labels(accountID: accountID) }
+    func labels(accountID: String) async throws -> [GmailLabel] {
+        labelReadCount += 1
+        return try await base.labels(accountID: accountID)
+    }
+
     func labelCounts(accountID: String) async throws -> [String: GmailLabelCount] {
         try await base.labelCounts(accountID: accountID)
     }
@@ -1206,7 +1212,8 @@ actor CountingAcceleratedGmailStore: GmailReadCacheStore, GmailStoreAcceleratedR
     }
 
     func messages(accountID: String, messageIDs: [String]) async throws -> [String: GmailMessage] {
-        try await base.messages(accountID: accountID, messageIDs: messageIDs)
+        batchReadCount += 1
+        return try await base.messages(accountID: accountID, messageIDs: messageIDs)
     }
 
     func newestCachedMessages(accountID: String, limit: Int) async throws -> [GmailMessage] {

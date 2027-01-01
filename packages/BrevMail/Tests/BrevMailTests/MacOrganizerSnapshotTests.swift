@@ -13,6 +13,7 @@
 #if os(macOS)
 import AppKit
 import BrevCalendar
+import BrevDesign
 @testable import BrevMail
 import BrevThemes
 import Foundation
@@ -147,7 +148,7 @@ struct MacOrganizerSnapshotTests {
         let model = await OrganizerFixture().contactsModel()
         let host = NSHostingController(rootView: ContactsRootView(model: model)
             .brevTheme(.brevMonoLight)
-            .defaultAppStorage(defaults))
+            .brevPreferenceStore(defaults))
         let window = NSWindow(contentViewController: host)
         window.isReleasedWhenClosed = false
         window.setFrameOrigin(NSPoint(x: -4000, y: 0))

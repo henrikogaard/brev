@@ -64,7 +64,7 @@ struct ThreadNativeRemoteBlockedSnapshotTests {
             initialRenderedBody: body,
             onToggle: {}
         )
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
         .frame(width: 560, height: 190, alignment: .topLeading)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)

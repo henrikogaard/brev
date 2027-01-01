@@ -268,6 +268,15 @@ final class LocalMessageWorkflowLookupCache {
 }
 
 final class LocalMessageWorkflowConversationProjectionCache {
+    /// Reading, flagging or previewing a message never changes which conversation it is in,
+    /// so those edits keep the graph.
+    private static func sameConversations(_ left: MessageHeader, _ right: MessageHeader) -> Bool {
+        left.id == right.id && left.folderID == right.folderID && left.date == right.date
+            && left.messageID == right.messageID && left.inReplyTo == right.inReplyTo
+            && left.references == right.references && left.subject == right.subject
+            && left.from == right.from && left.to == right.to
+    }
+
     private var headers: [MessageHeader]?
     private var headerSourceID: MailSourceID?
     private var headerState: LocalMessageWorkflowState?
@@ -285,8 +294,10 @@ final class LocalMessageWorkflowConversationProjectionCache {
         if headerSourceID == sourceID,
            headerState == state,
            let storedHeaders = self.headers,
-           headers.sharesRetainedBuffer(with: storedHeaders),
-           let headerProjection {
+           let headerProjection,
+           headers.sharesRetainedBuffer(with: storedHeaders)
+           || headers.elementsEqual(storedHeaders, by: Self.sameConversations) {
+            self.headers = headers
             return headerProjection
         }
         self.headers = headers
@@ -308,8 +319,12 @@ final class LocalMessageWorkflowConversationProjectionCache {
     ) -> LocalMessageWorkflowConversationProjection {
         if itemState == state,
            let storedItems = self.items,
-           items.sharesRetainedBuffer(with: storedItems),
-           let itemProjection {
+           let itemProjection,
+           items.sharesRetainedBuffer(with: storedItems)
+           || items.elementsEqual(storedItems, by: {
+               $0.sourceID == $1.sourceID && Self.sameConversations($0.header, $1.header)
+           }) {
+            self.items = items
             return itemProjection
         }
         self.items = items

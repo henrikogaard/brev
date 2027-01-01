@@ -303,7 +303,7 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
     @Environment(\.brevWorkspace) private var workspace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The user's choice for all three windows.
-    @AppStorage("organizerSidebarHidden") private var sidebarHidden = false
+    @BrevPreference("organizerSidebarHidden") private var sidebarHidden = false
     /// Opened by hand in a window that is too narrow to start with it.
     @State private var showsSidebarInNarrowWindow = false
     /// Whether the sidebar fits, once the columns have followed the window's width.

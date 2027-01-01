@@ -107,6 +107,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private var sendAsAliases: [GmailSendAs]?
     private var sendAsProbeCompleted = false
     private var replayInProgress = false
+    /// Messages in a queued move that Gmail may have moved without confirming it, by queued change.
+    private var unsureMoves: [UUID: Set<String>] = [:]
     private var completedFolders = Set<Folder.ID>()
     private var completeSnapshot = false
     private var listingGeneration = UUID()
@@ -1257,7 +1259,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     private func replayListing(_ replay: ListingReplay, in folder: Folder, generation: UUID) async throws
         -> (headers: [MessageHeader], nextPageToken: String?) {
-        let local = try await cachedListingMessages(replay.ids)
+        let local = try await cachedMessages(ids: replay.ids)
         let labels = try lock.withLock {
             guard generation == listingGeneration else { throw CancellationError() }
             return labelCatalog
@@ -1306,7 +1308,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         )
         var seen = Set<MessageHeader.ID>()
         let ids = page.messages.map(\.id).filter { seen.insert($0).inserted }
-        let cached = try await cachedListingMessages(ids)
+        let cached = try await cachedMessages(ids: ids)
         // A cached message may have entered this label since the last delta.
         // Refresh its membership before marking even the first page complete.
         let missing = ids.filter { id in
@@ -1330,7 +1332,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return message.labelIDs.contains(folder.id)
     }
 
-    private func cachedListingMessages(_ ids: [String]) async throws -> [String: GmailMessage] {
+    /// Reads messages from the store in one go when it can. IDs without a row are left out.
+    private func cachedMessages(ids: [String]) async throws -> [String: GmailMessage] {
         if let reader = store as? any GmailStoreAcceleratedRead {
             return try await reader.messages(accountID: account.id, messageIDs: ids)
         }
@@ -1576,15 +1579,34 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     /// Reads one cached message by ID, preserving the requested label membership without network access.
     public func cachedMessageHeader(messageID: MessageHeader.ID, folderID: Folder.ID) async -> MessageHeader? {
-        guard let message = try? await store.message(accountID: account.id, messageID: messageID) else {
-            guard folderID == Self.draftsFolder.id else { return nil }
-            return await localDraftHeaders(in: Self.draftsFolder).first { $0.id == messageID }
+        await cachedMessageHeaders(messageIDs: [messageID], folderID: folderID)[messageID]
+    }
+
+    /// Reads cached messages by ID with one store read and one label lookup, without network access.
+    public func cachedMessageHeaders(
+        messageIDs: [MessageHeader.ID], folderID: Folder.ID
+    ) async -> [MessageHeader.ID: MessageHeader] {
+        guard !messageIDs.isEmpty else { return [:] }
+        let messages = await (try? cachedMessages(ids: messageIDs)) ?? [:]
+        let members = messages.values.filter { message in
+            folderID == "ALL_MAIL"
+                ? !message.labelIDs.contains("TRASH") && !message.labelIDs.contains("SPAM")
+                : message.labelIDs.contains(folderID)
         }
-        let belongsToFolder = folderID == "ALL_MAIL"
-            ? !message.labelIDs.contains("TRASH") && !message.labelIDs.contains("SPAM")
-            : message.labelIDs.contains(folderID)
-        guard belongsToFolder, let labels = try? await store.labels(accountID: account.id) else { return nil }
-        return Self.header(from: message, folderID: folderID, labels: labels)
+        var headers: [MessageHeader.ID: MessageHeader] = [:]
+        if !members.isEmpty, let labels = try? await store.labels(accountID: account.id) {
+            let labelNameByID = Self.labelNameMap(from: labels)
+            for message in members {
+                headers[message.id] = Self.header(from: message, folderID: folderID, labelNameByID: labelNameByID)
+            }
+        }
+        if folderID == Self.draftsFolder.id, messageIDs.contains(where: { messages[$0] == nil }) {
+            let missing = Set(messageIDs).subtracting(messages.keys)
+            for header in await localDraftHeaders(in: Self.draftsFolder) where missing.contains(header.id) {
+                headers[header.id] = header
+            }
+        }
+        return headers
     }
 
     /// Returns unexpired Gmail History fresh-delivery message IDs observed at or after `since`.
@@ -3746,32 +3768,28 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         _ messageIDs: [MessageHeader.ID], from sourceFolder: Folder, to destination: Folder, undoesQueuedMove: Bool
     ) async throws -> MailMoveUndo? {
         try await requireServerMessages(messageIDs)
-        var originals: [String: Set<String>] = [:]
-        for id in messageIDs {
-            originals[id] = try await Set(canonicalMessage(id).labelIDs)
-        }
+        let originals = try await canonicalMessages(messageIDs).mapValues { Set($0.labelIDs) }
         let drafts = destination.role == .trash ? await storedDrafts(behind: messageIDs) : []
         var queued: PendingMutation?
-        var moved: [String] = []
+        var unsure: [String] = []
         do {
-            try await performMove(messageIDs: messageIDs, to: destination, moved: &moved)
+            try await performMove(messageIDs: messageIDs, to: destination, unsure: &unsure)
         } catch {
             queued = await enqueue(.move(folderID: destination.id), messageIDs: messageIDs, error: error)
-            guard queued != nil else { throw error }
+            guard let queued else { throw error }
             if !undoesQueuedMove { return nil }
+            noteUnsure(unsure, inMove: queued.id)
         }
         let waiting = queued?.id
-        let confirmed = moved
-        let capturedLabels = originals
         let progress = GmailMoveUndoProgress()
         let changes = Self.moveLabelChanges(to: destination)
         return MailMoveUndo(sourceID: mailboxSourceID, originalFolder: sourceFolder) { [self] in
             try requireConnected()
             guard let client else { throw unsupported() }
-            let restored = try await progress.restore(messageIDs, confirmed: confirmed) {
-                if let waiting { try await self.withdraw(waiting) } else { false }
+            let restored = try await progress.restore(messageIDs) {
+                if let waiting { try await self.withdraw(waiting) } else { nil }
             } operation: { id in
-                let original = capturedLabels[id] ?? []
+                let original = originals[id] ?? []
                 var add = original.intersection(changes.remove)
                 var remove = Set(changes.add).subtracting(original)
                 if remove.remove("TRASH") != nil {
@@ -3805,45 +3823,154 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     public func move(messageIDs: [String], to folder: Folder) async throws {
-        do { try await performMove(messageIDs: messageIDs, to: folder) }
-        catch {
+        var before: [String: GmailMessage] = [:]
+        for chunk in messageIDs.chunked(maxCount: 1000) {
+            try? await before.merge(cachedMessages(ids: chunk)) { $1 }
+        }
+        do {
+            try await performMove(messageIDs: messageIDs, to: folder)
+            announceMove(of: messageIDs, from: before, to: folder)
+        } catch {
+            if let partial = error as? PartialMutationError {
+                announceMove(of: partial.completedMessageIDs, from: before, to: folder)
+            }
             guard await enqueueIfRetryable(.move(folderID: folder.id), messageIDs: messageIDs, error: error) else { throw error }
         }
     }
 
-    private func performMove(messageIDs: [String], to folder: Folder, requestedAt: Date? = nil) async throws {
-        var moved: [String] = []
-        try await performMove(messageIDs: messageIDs, to: folder, requestedAt: requestedAt, moved: &moved)
+    /// Tells open lists and the sidebar which folders the messages left. `moveWithUndo` needs no such event, because
+    /// the list that calls it has already removed the rows.
+    private func announceMove(of messageIDs: [String], from before: [String: GmailMessage], to folder: Folder) {
+        let change = Self.moveLabelChanges(to: folder)
+        let leavesAllMail = change.add.contains { $0 == "TRASH" || $0 == "SPAM" }
+        var left: [String: [String]] = [:]
+        for id in messageIDs {
+            guard let labels = before[id]?.labelIDs else { continue }
+            for folderID in labels.filter(change.remove.contains) + (leavesAllMail ? ["ALL_MAIL"] : []) {
+                left[folderID, default: []].append(id)
+            }
+        }
+        for (folderID, ids) in left.sorted(by: { $0.key < $1.key }) {
+            emit(.messagesRemoved(folderID: folderID, messageIDs: ids))
+        }
+        emit(.folderRefreshed(folderID: folder.id))
     }
 
-    /// `moved` gets each message that Gmail confirmed, also when a later one fails.
+    private func performMove(messageIDs: [String], to folder: Folder) async throws {
+        var unsure: [String] = []
+        try await performMove(messageIDs: messageIDs, to: folder, unsure: &unsure)
+    }
+
+    /// `unsure` gets the messages that Gmail may have moved without confirming it. The messages it did confirm are
+    /// in the `PartialMutationError` when a later one fails.
     private func performMove(
-        messageIDs: [String], to folder: Folder, requestedAt: Date? = nil, moved: inout [String]
+        messageIDs: [String], to folder: Folder, requestedAt: Date? = nil, unsure: inout [String]
     ) async throws {
-        guard let client else { throw unsupported() }
-        try requireConnected()
-        try await requireServerMessages(messageIDs)
+        var seen = Set<String>()
+        let ids = messageIDs.filter { seen.insert($0).inserted }
         if folder.role == .trash || folder.id.uppercased() == "TRASH" {
-            for messageID in messageIDs {
-                _ = try await client.trashMessage(id: messageID)
-                moved.append(messageID)
-                await movedToTrash(messageID, requestedAt: requestedAt)
-            }
-            try await refreshStoredMessages(messageIDs)
+            try await requireServerMessages(ids)
+            try await trashMessages(ids, requestedAt: requestedAt, unsure: &unsure)
             return
         }
-        for messageID in messageIDs {
-            let current = try await canonicalMessage(messageID)
-            if current.labelIDs.contains("TRASH") {
-                _ = try await client.untrashMessage(id: messageID)
+        let changes = Self.moveLabelChanges(to: folder)
+        try await changeLabels(of: ids, add: changes.add, remove: changes.remove, leavesTrash: true, unsure: &unsure)
+    }
+
+    /// Moves messages to Trash and stores what Gmail confirmed after each hundred. Gmail has no bulk request that
+    /// treats drafts and the 30-day limit like its own Trash does.
+    private func trashMessages(_ messageIDs: [String], requestedAt: Date? = nil, unsure: inout [String]) async throws {
+        let client = try mutationClient()
+        var completed = Set<String>()
+        do {
+            for chunk in messageIDs.chunked(maxCount: 100) {
+                let cached = try await cachedMessages(ids: chunk)
+                let outcome = await Self.sendForEach(chunk) { try await client.trashMessage(id: $0) }
+                unsure += outcome.unsure
+                var updated: [GmailMessage] = []
+                var unknown: [String] = []
+                for id in chunk {
+                    guard let response = outcome.responses[id] else { continue }
+                    await movedToTrash(id, requestedAt: requestedAt)
+                    if response.labelIDs.contains("TRASH"), let local = cached[id] {
+                        // Gmail may return just the ID and labels. The warm search
+                        // index consumes this delta directly, before any store reread.
+                        updated.append(Self.message(
+                            response.preservingCachedContent(from: local), labels: confirmedLabels(in: response, of: local)
+                        ))
+                    } else {
+                        unknown.append(id)
+                    }
+                }
+                if !updated.isEmpty {
+                    try await applyStoreDelta(
+                        GmailStoreDelta(accountID: account.id, upsertedMessages: updated),
+                        adjustsServerLabelCounts: true
+                    )
+                    completed.formUnion(updated.map(\.id))
+                }
+                if !unknown.isEmpty {
+                    unsure += unknown
+                    try await refreshStoredMessages(unknown)
+                    completed.formUnion(unknown)
+                }
+                if let failure = outcome.failure { throw failure }
             }
-            let changes = Self.moveLabelChanges(to: folder)
-            _ = try await client.modifyMessageLabels(
-                id: messageID, addLabelIDs: changes.add, removeLabelIDs: changes.remove
-            )
-            moved.append(messageID)
+        } catch {
+            throw Self.partialFailure(error, completed: completed, of: messageIDs)
         }
-        try await refreshStoredMessages(messageIDs)
+    }
+
+    /// Gmail's labels for a message it just changed. A label this device has not synced yet can't be stored, so the
+    /// next sync adds that one.
+    private func confirmedLabels(in response: GmailMessage, of local: GmailMessage) -> [String] {
+        let known = lock.withLock { Set(labelCatalog.map(\.id)) }.union(local.labelIDs).union(["TRASH"])
+        return response.labelIDs.filter(known.contains)
+    }
+
+    /// Sends one request per message, four at a time, and starts no more after a failure.
+    /// - Returns: The answers, the messages whose request got no answer, and the failure of the first of those.
+    private static func sendForEach(
+        _ messageIDs: [String], request: @escaping @Sendable (String) async throws -> GmailMessage
+    ) async -> (responses: [String: GmailMessage], unsure: [String], failure: (any Error)?) {
+        await withTaskGroup(of: (Int, Result<GmailMessage, any Error>).self) { group in
+            var responses: [String: GmailMessage] = [:]
+            var failures: [Int: any Error] = [:]
+            var next = 0
+            func start() {
+                guard next < messageIDs.count, failures.isEmpty else { return }
+                let index = next
+                let id = messageIDs[index]
+                next += 1
+                group.addTask {
+                    do {
+                        try Task.checkCancellation()
+                        let response = try await request(id)
+                        guard response.id == id else { throw GmailAPIError.malformedResponse }
+                        return (index, .success(response))
+                    } catch {
+                        return (index, .failure(error))
+                    }
+                }
+            }
+            for _ in 0 ..< 4 {
+                start()
+            }
+            while let (index, result) = await group.next() {
+                switch result {
+                case .success(let response): responses[messageIDs[index]] = response
+                case .failure(let error): failures[index] = error
+                }
+                start()
+            }
+            let failed = failures.keys.sorted()
+            return (responses, failed.map { messageIDs[$0] }, failed.first.flatMap { failures[$0] })
+        }
+    }
+
+    private static func partialFailure(_ error: any Error, completed: Set<String>, of messageIDs: [String]) -> any Error {
+        guard !completed.isEmpty else { return error }
+        return PartialMutationError(completedMessageIDs: messageIDs.filter(completed.contains), underlying: error)
     }
 
     public func delete(messageIDs: [String]) async throws {
@@ -3859,42 +3986,15 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             _ = try await removeDeviceOnlyDrafts(localIDs)
             return
         }
-        var toTrash: [String] = []
-        for id in ids {
-            let current = try await canonicalMessage(id)
-            if !current.labelIDs.contains("TRASH") { toTrash.append(id) }
-        }
+        let current = try await canonicalMessages(ids)
+        let toTrash = ids.filter { current[$0]?.labelIDs.contains("TRASH") == false }
         if toTrash.isEmpty {
             try await permanentlyDeleteTrashedMessages(ids)
             return
         }
-        for (index, id) in toTrash.enumerated() {
-            var nextUnconfirmed = index
-            do {
-                let client = try mutationClient()
-                let moved = try await client.trashMessage(id: id)
-                guard moved.id == id else { throw GmailAPIError.malformedResponse }
-                nextUnconfirmed += 1
-                await movedToTrash(id)
-                if moved.labelIDs.contains("TRASH") {
-                    // Gmail may return just the ID and labels. The warm search
-                    // index consumes this delta directly, before any store reread.
-                    let cached = try await canonicalMessage(id)
-                    let updated = moved.preservingCachedContent(from: cached)
-                    try await applyStoreDelta(
-                        GmailStoreDelta(accountID: account.id, upsertedMessages: [updated]),
-                        adjustsServerLabelCounts: true
-                    )
-                } else {
-                    try await refreshStoredMessages([id])
-                }
-            } catch {
-                guard nextUnconfirmed < toTrash.count,
-                      await enqueueIfRetryable(.delete, messageIDs: Array(toTrash[nextUnconfirmed...]), error: error)
-                else { throw error }
-                return
-            }
-        }
+        var unsure: [String] = []
+        do { try await trashMessages(toTrash, unsure: &unsure) }
+        catch { guard await enqueueIfRetryable(.delete, messageIDs: toTrash, error: error) else { throw error } }
     }
 
     private func permanentlyDeleteTrashedMessages(_ ids: [String]) async throws {
@@ -3902,27 +4002,33 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         guard grantedScopes.contains("https://mail.google.com/") else {
             throw MailBackendError.notSupported(.providerAPI)
         }
-        for id in ids {
-            // Another device may have restored this message since the last sync.
-            let current = try await client.getMessage(
-                id: id, format: .metadata, metadataHeaders: GmailAPIClient.requiredMetadataHeaders
-            )
-            guard current.id == id else { throw GmailAPIError.malformedResponse }
-            guard current.labelIDs.contains("TRASH") else {
+        var completed = Set<String>()
+        do {
+            for id in ids {
+                // Another device may have restored this message since the last sync.
+                let current = try await client.getMessage(
+                    id: id, format: .metadata, metadataHeaders: GmailAPIClient.requiredMetadataHeaders
+                )
+                guard current.id == id else { throw GmailAPIError.malformedResponse }
+                guard current.labelIDs.contains("TRASH") else {
+                    try await applyStoreDelta(
+                        GmailStoreDelta(accountID: account.id, upsertedMessages: [current]),
+                        adjustsServerLabelCounts: true
+                    )
+                    throw MailBackendError.notFound(id: id)
+                }
+                try Task.checkCancellation()
+                try requireConnected()
+                try await client.deleteMessage(id: id)
                 try await applyStoreDelta(
-                    GmailStoreDelta(accountID: account.id, upsertedMessages: [current]),
+                    GmailStoreDelta(accountID: account.id, removedMessageIDs: [id]),
                     adjustsServerLabelCounts: true
                 )
-                throw MailBackendError.notFound(id: id)
+                evictCachedBodySearchText(messageIDs: [id])
+                completed.insert(id)
             }
-            try Task.checkCancellation()
-            try requireConnected()
-            try await client.deleteMessage(id: id)
-            try await applyStoreDelta(
-                GmailStoreDelta(accountID: account.id, removedMessageIDs: [id]),
-                adjustsServerLabelCounts: true
-            )
-            evictCachedBodySearchText(messageIDs: [id])
+        } catch {
+            throw Self.partialFailure(error, completed: completed, of: ids)
         }
     }
 
@@ -4334,14 +4440,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             pageToken = page.nextPageToken
         } while pageToken != nil
         // Cached messages update the local store too; the rest change only on the server.
-        var cached: [String] = []
-        var uncached: [String] = []
-        for id in messageIDs {
-            if try await store.message(accountID: account.id, messageID: id) != nil { cached.append(id) }
-            else { uncached.append(id) }
-        }
-        try await setJunk(true, for: cached)
-        for chunk in uncached.chunked(maxCount: 1000) {
+        let known = try await cachedMessages(ids: messageIDs)
+        try await setJunk(true, for: messageIDs.filter { known[$0] != nil })
+        for chunk in messageIDs.filter({ known[$0] == nil }).chunked(maxCount: 1000) {
             try await client.batchModifyMessageLabels(messageIDs: chunk, addLabelIDs: ["SPAM"], removeLabelIDs: ["INBOX"])
         }
     }
@@ -4407,13 +4508,19 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 if !recorded.contains(mutation.id) {
                     do {
                         try await apply(mutation)
-                    } catch let error as MailBackendError where isPermanentReplayError(error) {
-                        try await recordConflict(mutation, message: error.localizedDescription)
-                    } catch let error as GmailAPIError where isPermanentReplayError(error) {
-                        try await recordConflict(mutation, message: error.localizedDescription)
+                    } catch {
+                        let reason = PartialMutationError.reason(for: error)
+                        let remaining = Self.remaining(of: mutation, after: error)
+                        guard isPermanentReplayError(reason) else {
+                            // The next replay must not repeat what Gmail confirmed: it can have changed since.
+                            if remaining != mutation { try? await queue.update(remaining) }
+                            throw reason
+                        }
+                        try await recordConflict(remaining, message: reason.localizedDescription)
                     }
                 }
                 try await queue.remove(id: mutation.id)
+                lock.withLock { unsureMoves[mutation.id] = nil }
             }
         } catch {
             // Leave this item and all following items in insertion order.
@@ -5458,7 +5565,15 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         case .move(let folderID):
             guard let folder = try? await folders().first(where: { $0.id == folderID })
             else { throw MailBackendError.notFound(id: folderID) }
-            try await performMove(messageIDs: mutation.messageIDs, to: folder, requestedAt: mutation.createdAt)
+            var unsure: [String] = []
+            do {
+                try await performMove(
+                    messageIDs: mutation.messageIDs, to: folder, requestedAt: mutation.createdAt, unsure: &unsure
+                )
+            } catch {
+                noteUnsure(unsure, inMove: mutation.id)
+                throw error
+            }
         case .setJunk(let value):
             try await applyLabelMutation(
                 messageIDs: mutation.messageIDs,
@@ -5472,12 +5587,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             }
             try await applyLabelMutation(messageIDs: mutation.messageIDs, add: isEnabled ? ids : [], remove: isEnabled ? [] : ids)
         case .delete:
-            guard let client else { throw unsupported() }
-            for id in mutation.messageIDs {
-                _ = try await client.trashMessage(id: id)
-                await movedToTrash(id, requestedAt: mutation.createdAt)
-            }
-            try await refreshStoredMessages(mutation.messageIDs)
+            var unsure: [String] = []
+            try await trashMessages(mutation.messageIDs, requestedAt: mutation.createdAt, unsure: &unsure)
         case .setFlagColor, .copy, .send, .sendStagedDraft:
             throw MailBackendError.notSupported(.providerAPI)
         }
@@ -5491,17 +5602,36 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         await enqueue(kind, messageIDs: messageIDs, error: error) != nil
     }
 
+    /// Queues what Gmail has not confirmed yet, when `error` can pass.
     private func enqueue(_ kind: PendingMutation.Kind, messageIDs: [String], error: Error) async -> PendingMutation? {
-        guard shouldQueue(error), let queue = offlineMutationQueue else { return nil }
-        let mutation = PendingMutation(kind: kind, sourceID: mailboxSourceID, messageIDs: messageIDs)
+        guard shouldQueue(PartialMutationError.reason(for: error)), let queue = offlineMutationQueue else { return nil }
+        let mutation = Self.remaining(
+            of: PendingMutation(kind: kind, sourceID: mailboxSourceID, messageIDs: messageIDs), after: error
+        )
         guard await (try? queue.enqueue(mutation)) != nil else { return nil }
         return mutation
     }
 
-    /// Takes back a queued change that has not reached Gmail. A replay that is running may be sending it, so that
-    /// finishes first. Returns `false` when the change is no longer queued.
-    private func withdraw(_ id: UUID) async throws -> Bool {
-        guard let queue = offlineMutationQueue else { return false }
+    /// The same change without the messages that Gmail confirmed before `error`.
+    private static func remaining(of mutation: PendingMutation, after error: Error) -> PendingMutation {
+        guard let partial = error as? PartialMutationError else { return mutation }
+        let completed = Set(partial.completedMessageIDs)
+        return PendingMutation(
+            id: mutation.id, kind: mutation.kind, sourceID: mutation.sourceID,
+            messageIDs: mutation.messageIDs.filter { !completed.contains($0) },
+            createdAt: mutation.createdAt, attempt: mutation.attempt
+        )
+    }
+
+    private func noteUnsure(_ messageIDs: [String], inMove id: UUID) {
+        guard !messageIDs.isEmpty else { return }
+        lock.withLock { unsureMoves[id, default: []].formUnion(messageIDs) }
+    }
+
+    /// Takes back a queued move that has not reached Gmail. A replay that is running may be sending it, so that
+    /// finishes first. Returns `nil` when the move is no longer queued.
+    private func withdraw(_ id: UUID) async throws -> GmailWithdrawnMove? {
+        guard let queue = offlineMutationQueue else { return nil }
         while lock.withLock({
             if replayInProgress { return true }
             replayInProgress = true
@@ -5510,9 +5640,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             try await Task.sleep(for: .milliseconds(50))
         }
         defer { lock.withLock { replayInProgress = false } }
-        guard try await queue.pending().contains(where: { $0.id == id }) else { return false }
+        guard let mutation = try await queue.pending().first(where: { $0.id == id }) else { return nil }
         try await queue.remove(id: id)
-        return true
+        let unsure = lock.withLock { unsureMoves.removeValue(forKey: id) } ?? []
+        return GmailWithdrawnMove(waiting: Set(mutation.messageIDs), unsure: unsure)
     }
 
     private func shouldQueue(_ error: Error) -> Bool {
@@ -5527,19 +5658,19 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         }
     }
 
-    private func isPermanentReplayError(_ error: MailBackendError) -> Bool {
+    private func isPermanentReplayError(_ error: any Error) -> Bool {
         switch error {
-        case .notFound, .permissionDenied, .quotaExceeded, .notSupported, .authenticationRequired: return true
-        default: return false
-        }
-    }
-
-    private func isPermanentReplayError(_ error: GmailAPIError) -> Bool {
-        switch error {
-        case .reauthenticationRequired, .domainPolicy, .httpFailure(statusCode: 403), .httpFailure(statusCode: 404):
-            return true
-        default:
-            return false
+        case let error as MailBackendError:
+            switch error {
+            case .notFound, .permissionDenied, .quotaExceeded, .notSupported, .authenticationRequired: true
+            default: false
+            }
+        case let error as GmailAPIError:
+            switch error {
+            case .reauthenticationRequired, .domainPolicy, .httpFailure(statusCode: 403), .httpFailure(statusCode: 404): true
+            default: false
+            }
+        default: false
         }
     }
 
@@ -5823,67 +5954,118 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return client
     }
 
-    private func canonicalMessage(_ messageID: String) async throws -> GmailMessage {
-        guard let message = try await store.message(accountID: account.id, messageID: messageID) else {
-            throw MailBackendError.notFound(id: messageID)
-        }
-        return message
+    /// Reads messages that must all be in the store.
+    private func canonicalMessages(_ messageIDs: [String]) async throws -> [String: GmailMessage] {
+        let messages = try await cachedMessages(ids: messageIDs)
+        if let missing = messageIDs.first(where: { messages[$0] == nil }) { throw MailBackendError.notFound(id: missing) }
+        return messages
     }
 
     private func applyLabelMutation(messageIDs: [String], add: [String], remove: [String]) async throws {
+        var unsure: [String] = []
+        try await changeLabels(of: messageIDs, add: add, remove: remove, leavesTrash: false, unsure: &unsure)
+    }
+
+    /// Changes labels with one request per 1,000 messages, and stores what Gmail confirmed after each. The labels are
+    /// worked out here instead of fetched again, and the next history sync corrects them if Gmail disagrees.
+    /// - Parameters:
+    ///   - leavesTrash: Takes messages out of Trash first, which Gmail does only one message at a time.
+    ///   - unsure: Gets the messages that Gmail may have changed without confirming it.
+    private func changeLabels(
+        of messageIDs: [String], add: [String], remove: [String], leavesTrash: Bool, unsure: inout [String]
+    ) async throws {
         let client = try mutationClient()
         guard !messageIDs.isEmpty else { return }
         try await requireServerMessages(messageIDs)
-        for chunk in messageIDs.chunked(maxCount: 1000) {
-            do {
-                try await client.batchModifyMessageLabels(
-                    messageIDs: chunk,
-                    addLabelIDs: add,
-                    removeLabelIDs: remove
-                )
-            } catch GmailAPIError.invalidRequest {
-                for messageID in chunk {
-                    _ = try await client.modifyMessageLabels(
-                        id: messageID,
-                        addLabelIDs: add,
-                        removeLabelIDs: remove
+        var completed = Set<String>()
+        do {
+            for chunk in messageIDs.chunked(maxCount: 1000) {
+                var current = try await cachedMessages(ids: chunk)
+                var failure: (any Error)? = chunk.first { current[$0] == nil }.map { MailBackendError.notFound(id: $0) }
+                var ready = chunk
+                var restored: [String: GmailMessage] = [:]
+                if leavesTrash {
+                    let trashed = chunk.filter { current[$0]?.labelIDs.contains("TRASH") == true }
+                    let outcome = await Self.sendForEach(trashed) { try await client.untrashMessage(id: $0) }
+                    failure = failure ?? outcome.failure
+                    for (id, response) in outcome.responses {
+                        guard let local = current[id] else { continue }
+                        // Without labels in the answer, only Trash is known to be gone.
+                        let labels = response.labelIDs.isEmpty ? local.labelIDs : confirmedLabels(in: response, of: local)
+                        restored[id] = Self.message(local, labels: labels.filter { $0 != "TRASH" })
+                    }
+                    unsure += outcome.unsure + outcome.responses.keys
+                    ready = chunk.filter { id in
+                        restored[id] != nil || current[id]?.labelIDs.contains("TRASH") == false
+                    }
+                    current.merge(restored) { $1 }
+                }
+                let outcome = await modifyLabels(of: ready, add: add, remove: remove, client: client)
+                if outcome.failure != nil { unsure += ready }
+                failure = outcome.failure ?? failure
+                // One delta per chunk keeps the whole local rewrite in a single
+                // store transaction instead of one transaction per message.
+                var updated = restored
+                for id in outcome.confirmed {
+                    guard let message = current[id] else { continue }
+                    let labels = Set(message.labelIDs).subtracting(remove).union(add)
+                    updated[id] = Self.message(message, labels: labels.sorted())
+                }
+                if !updated.isEmpty {
+                    try await applyStoreDelta(
+                        GmailStoreDelta(accountID: account.id, upsertedMessages: chunk.compactMap { updated[$0] }),
+                        adjustsServerLabelCounts: true
                     )
                 }
+                completed.formUnion(outcome.confirmed.filter { current[$0] != nil })
+                if let failure { throw failure }
             }
-            // One delta per chunk keeps the whole local rewrite in a single
-            // store transaction instead of one transaction per message.
-            var upserted: [GmailMessage] = []
-            upserted.reserveCapacity(chunk.count)
-            for messageID in chunk {
-                let current = try await canonicalMessage(messageID)
-                let labels = Set(current.labelIDs)
-                    .subtracting(remove)
-                    .union(add)
-                upserted.append(Self.message(current, labels: labels.sorted()))
-            }
-            try await applyStoreDelta(
-                GmailStoreDelta(accountID: account.id, upsertedMessages: upserted),
-                adjustsServerLabelCounts: true
-            )
+        } catch {
+            throw Self.partialFailure(error, completed: completed, of: messageIDs)
         }
     }
 
+    /// Changes up to 1,000 messages in one request. When Gmail refuses the request as a whole, each message gets its
+    /// own, so that one of them does not hold back those before it.
+    private func modifyLabels(
+        of messageIDs: [String], add: [String], remove: [String], client: any GmailAPIClientProtocol
+    ) async -> (confirmed: [String], failure: (any Error)?) {
+        guard !messageIDs.isEmpty else { return ([], nil) }
+        do {
+            try await client.batchModifyMessageLabels(messageIDs: messageIDs, addLabelIDs: add, removeLabelIDs: remove)
+            return (messageIDs, nil)
+        } catch GmailAPIError.invalidRequest, GmailAPIError.httpFailure(statusCode: 400) {
+            var confirmed: [String] = []
+            for id in messageIDs {
+                do { _ = try await client.modifyMessageLabels(id: id, addLabelIDs: add, removeLabelIDs: remove) }
+                catch { return (confirmed, error) }
+                confirmed.append(id)
+            }
+            return (confirmed, nil)
+        } catch {
+            return ([], error)
+        }
+    }
+
+    /// Fetches messages again, 25 per request, and stores those that arrived also when others fail.
     private func refreshStoredMessages(_ messageIDs: [String]) async throws {
         guard let client else { throw unsupported() }
-        var upserted: [GmailMessage] = []
-        upserted.reserveCapacity(messageIDs.count)
-        for messageID in messageIDs {
-            try await upserted.append(client.getMessage(
-                id: messageID,
-                format: .metadata,
-                metadataHeaders: GmailAPIClient.requiredMetadataHeaders
-            ))
-        }
+        let fetched = try await client.getMessages(
+            ids: messageIDs,
+            format: .metadata,
+            metadataHeaders: GmailAPIClient.requiredMetadataHeaders,
+            maxConcurrentRequests: 4
+        )
+        let upserted = try messageIDs.compactMap { try? fetched[$0]?.get() }
         if !upserted.isEmpty {
             try await applyStoreDelta(
                 GmailStoreDelta(accountID: account.id, upsertedMessages: upserted),
                 adjustsServerLabelCounts: true
             )
+        }
+        for id in messageIDs {
+            guard let result = fetched[id] else { throw GmailAPIError.malformedResponse }
+            _ = try result.get()
         }
     }
 
@@ -6616,27 +6798,39 @@ extension Array {
     }
 }
 
+/// A queued move that was taken back before all of it reached Gmail.
+private struct GmailWithdrawnMove {
+    /// The messages Gmail had not confirmed.
+    let waiting: Set<String>
+    /// The messages Gmail can have moved without Brev hearing about it.
+    let unsure: Set<String>
+}
+
 // Keeps provider-batch progress across explicit Undo retries.
 private actor GmailMoveUndoProgress {
     private var restoredIDs: Set<String> = []
     private var isRestoring = false
-    private var isWithdrawn = false
+    /// What Gmail had confirmed when the rest of the move was withdrawn.
+    private var confirmedIDs: [String]?
 
-    /// When the move still waited for a network and could be withdrawn, only the `confirmed` messages were moved.
+    /// When part of the move still waited for a network and could be withdrawn, only the other messages were moved.
     /// - Returns: The messages that had been moved.
     func restore(
-        _ messageIDs: [String], confirmed: [String], withdraw: @Sendable () async throws -> Bool,
+        _ messageIDs: [String], withdraw: @Sendable () async throws -> GmailWithdrawnMove?,
         operation: @Sendable (String) async throws -> Void
     ) async throws -> [String] {
         guard !isRestoring else { throw GmailAPIError.invalidRequest }
         isRestoring = true
         defer { isRestoring = false }
-        if !isWithdrawn, try await withdraw() {
-            isWithdrawn = true
-            // The move stopped at this message. Gmail can have moved it without Brev hearing about it.
-            if let unsure = messageIDs.first(where: { !confirmed.contains($0) }) { try? await operation(unsure) }
+        if confirmedIDs == nil, let withdrawn = try await withdraw() {
+            confirmedIDs = messageIDs.filter { !withdrawn.waiting.contains($0) }
+            for id in messageIDs where withdrawn.waiting.contains(id) && withdrawn.unsure.contains(id) {
+                do { try await operation(id) }
+                catch let error as GmailAPIError where error.isRetryable { break } // Still offline.
+                catch { continue }
+            }
         }
-        let moved = isWithdrawn ? confirmed : messageIDs
+        let moved = confirmedIDs ?? messageIDs
         for id in moved where !restoredIDs.contains(id) {
             try Task.checkCancellation()
             try await operation(id)

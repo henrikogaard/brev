@@ -99,7 +99,7 @@ struct MailScrollEdgeBlurRetryStateTests {
         .brevMailPaneSurface(.messageList)
         .brevTheme(.brevMonoGrey)
         .background(Color.white)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
 
         let host = NSHostingView(rootView: scene)
         host.frame = NSRect(x: 0, y: 0, width: 400, height: 260)

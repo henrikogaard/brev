@@ -177,7 +177,8 @@ final class MessageListPresentationSnapshotCache {
         appended: [MessageHeader],
         newHeaders: [MessageHeader],
         calendar: Calendar,
-        now: Date
+        now: Date,
+        workflowProjection: () -> LocalMessageWorkflowConversationProjection? = { nil }
     ) -> Bool {
         guard !appended.isEmpty,
               let key,
@@ -191,7 +192,7 @@ final class MessageListPresentationSnapshotCache {
               key.mailboxFilter.sourceIDs == nil,
               key.activeInboxCategory == .all,
               !key.showsPeopleUpdatesBar || key.activePeopleUpdatesTab == .all,
-              key.workflowState == .defaults,
+              Self.workflowLeavesPageAlone(key, appended: appended, loaded: newHeaders, projection: workflowProjection),
               calendar.startOfDay(for: now) == key.calendarDay,
               let extended = currentValue.appendingOlderTailPage(
                   appended,
@@ -210,6 +211,34 @@ final class MessageListPresentationSnapshotCache {
         headers = newHeaders
         value = extended
         return true
+    }
+
+    /// Snoozed and done messages are hidden or moved, which only a full build handles. Saved
+    /// entries are never pruned, so check whether they touch this page, not just that some exist.
+    /// - Parameter projection: The snooze graph over `loaded`, read only when this mailbox has snoozes.
+    private static func workflowLeavesPageAlone(
+        _ key: Key,
+        appended: [MessageHeader],
+        loaded: [MessageHeader],
+        projection: () -> LocalMessageWorkflowConversationProjection?
+    ) -> Bool {
+        let state = key.workflowState
+        if state == .defaults { return true }
+        guard key.workflowVisibilityMode == .active else { return false }
+        let sourceID = key.workflowSourceID
+        func id(_ header: MessageHeader) -> SourceMessageID {
+            SourceMessageID(sourceID: sourceID, messageID: header.id)
+        }
+        let done = Set(state.doneMessages.lazy.map(\.messageID).filter { $0.sourceID == sourceID })
+        if !done.isEmpty {
+            // A reply to a conversation whose newest message is done has no visible row to join.
+            let hidden = Set(loaded.lazy.filter { done.contains(id($0)) }.map(\.threadID))
+            guard !appended.contains(where: { hidden.contains($0.threadID) }) else { return false }
+        }
+        guard state.snoozes.contains(where: { $0.messageID.sourceID == sourceID }) else { return true }
+        // An older message can link two conversations, so every loaded row counts.
+        guard let projection = projection() else { return false }
+        return !loaded.contains { projection.snooze(for: id($0), header: $0) != nil }
     }
 }
 
@@ -235,6 +264,15 @@ struct MailThreadIndex<Row> {
             conversations[key]?.sort { date(rows[$0]) < date(rows[$1]) }
         }
     }
+
+    /// The same conversations over edited rows whose IDs, dates and conversations are unchanged.
+    func replacingSource(_ rows: [Row]) -> Self {
+        var copy = self
+        copy.source = rows
+        return copy
+    }
+
+    var rows: [Row] { source }
 
     subscript(key: String) -> [Row]? {
         if let members = conversations[key] { return members.map { source[$0] } }

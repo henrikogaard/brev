@@ -610,6 +610,20 @@ public final class MockBackend: MailBackend, AutoReplyManaging, ServerRuleManagi
         return all.first { $0.folderID == folderID && $0.id == messageID }
     }
 
+    /// Returns the cached headers for `messageIDs` from one read of the seeded store.
+    public func cachedMessageHeaders(
+        messageIDs: [MessageHeader.ID],
+        folderID: Folder.ID
+    ) async -> [MessageHeader.ID: MessageHeader] {
+        let mailboxID = await (try? currentMailbox().id) ?? account.id
+        let wanted = Set(messageIDs)
+        let all = await (try? store.allMessages(in: mailboxID)) ?? []
+        return Dictionary(
+            all.filter { $0.folderID == folderID && wanted.contains($0.id) }.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
     /// Returns test-injected fresh delivery IDs observed at or after `since`.
     public func freshDeliveryMessageIDs(since: Date) async -> Set<MessageHeader.ID> {
         await freshDeliveryMessageIDsHandler?(since) ?? []

@@ -22,15 +22,15 @@ public struct BrevWindowSurfaceBackground: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    @AppStorage(WindowAppearancePreferenceKey.mode) private var modeRaw = WindowTranslucencyMode.solid.rawValue
-    @AppStorage(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
-    @AppStorage(WindowAppearancePreferenceKey.surfaceOpacity) private var surfaceOpacity = WindowAppearancePreferences
+    @BrevPreference(WindowAppearancePreferenceKey.mode) private var modeRaw = WindowTranslucencyMode.solid.rawValue
+    @BrevPreference(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
+    @BrevPreference(WindowAppearancePreferenceKey.surfaceOpacity) private var surfaceOpacity = WindowAppearancePreferences
         .defaultSurfaceOpacity
-    @AppStorage(WindowAppearancePreferenceKey.sidebarOpacity) private var sidebarOpacity = WindowAppearancePreferences
+    @BrevPreference(WindowAppearancePreferenceKey.sidebarOpacity) private var sidebarOpacity = WindowAppearancePreferences
         .defaultSidebarOpacity
-    @AppStorage(WindowAppearancePreferenceKey.messageContentOpacityMode)
+    @BrevPreference(WindowAppearancePreferenceKey.messageContentOpacityMode)
     private var messageContentOpacityModeRaw = MessageContentOpacityMode.followPane.rawValue
-    @AppStorage(WindowAppearancePreferenceKey.messageContentOpacity)
+    @BrevPreference(WindowAppearancePreferenceKey.messageContentOpacity)
     private var messageContentOpacity = WindowAppearancePreferences.defaultSurfaceOpacity
 
     private let role: WindowSurfaceRole
@@ -102,13 +102,13 @@ public struct BrevWindowTranslucencyConfigurator: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    @AppStorage(WindowAppearancePreferenceKey.mode) private var modeRaw = WindowTranslucencyMode.solid.rawValue
-    @AppStorage(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
-    @AppStorage(WindowAppearancePreferenceKey.surfaceOpacity) private var surfaceOpacity = WindowAppearancePreferences
+    @BrevPreference(WindowAppearancePreferenceKey.mode) private var modeRaw = WindowTranslucencyMode.solid.rawValue
+    @BrevPreference(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
+    @BrevPreference(WindowAppearancePreferenceKey.surfaceOpacity) private var surfaceOpacity = WindowAppearancePreferences
         .defaultSurfaceOpacity
-    @AppStorage(WindowAppearancePreferenceKey.sidebarOpacity) private var sidebarOpacity = WindowAppearancePreferences
+    @BrevPreference(WindowAppearancePreferenceKey.sidebarOpacity) private var sidebarOpacity = WindowAppearancePreferences
         .defaultSidebarOpacity
-    @AppStorage(WindowChromePreferenceKey.transparentMainTitlebar)
+    @BrevPreference(WindowChromePreferenceKey.transparentMainTitlebar)
     private var transparentMainTitlebar = true
     private let windowRole: WindowSurfaceRole
 
@@ -158,11 +158,11 @@ public extension View {
 public struct BrevGlassSurfaceModifier<SurfaceShape: Shape>: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    @AppStorage(WindowAppearancePreferenceKey.mode) private var modeRaw = WindowTranslucencyMode.solid.rawValue
-    @AppStorage(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
-    @AppStorage(WindowAppearancePreferenceKey.surfaceOpacity) private var surfaceOpacity = WindowAppearancePreferences
+    @BrevPreference(WindowAppearancePreferenceKey.mode) private var modeRaw = WindowTranslucencyMode.solid.rawValue
+    @BrevPreference(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
+    @BrevPreference(WindowAppearancePreferenceKey.surfaceOpacity) private var surfaceOpacity = WindowAppearancePreferences
         .defaultSurfaceOpacity
-    @AppStorage(WindowAppearancePreferenceKey.sidebarOpacity) private var sidebarOpacity = WindowAppearancePreferences
+    @BrevPreference(WindowAppearancePreferenceKey.sidebarOpacity) private var sidebarOpacity = WindowAppearancePreferences
         .defaultSidebarOpacity
 
     private let role: WindowSurfaceRole
@@ -277,8 +277,8 @@ public struct BrevVisualEffectBackground: NSViewRepresentable {
 /// on macOS, so we walk to the enclosing `NSSplitView` and clear solid layer
 /// fills on its column subviews while leaving `NSVisualEffectView` alone.
 public struct BrevSplitViewColumnTransparencyFixer: View {
-    @AppStorage(WindowAppearancePreferenceKey.mode) private var modeRaw = WindowTranslucencyMode.solid.rawValue
-    @AppStorage(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
+    @BrevPreference(WindowAppearancePreferenceKey.mode) private var modeRaw = WindowTranslucencyMode.solid.rawValue
+    @BrevPreference(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
 
     public init() {}
 

@@ -16,7 +16,7 @@ import SwiftUI
 
 /// Visibility, order, and saved conditions for the sidebar's Smart Views.
 public struct SmartViewsSection: View {
-    @AppStorage(SmartMailboxSettings.storageKey) private var settingsData = Data()
+    @BrevPreference(SmartMailboxSettings.storageKey) private var settingsData = Data()
     @State private var settings: SmartMailboxSettings
     @State private var editing: Editing?
     private let mailboxes: [SettingsMailbox]
@@ -34,7 +34,7 @@ public struct SmartViewsSection: View {
     public init(mailboxes: [SettingsMailbox] = [], settingsStore: SettingsPersistenceStore = .standard) {
         self.mailboxes = mailboxes
         self.settingsStore = settingsStore
-        _settingsData = AppStorage(wrappedValue: Data(), SmartMailboxSettings.storageKey, store: settingsStore.defaults)
+        _settingsData = BrevPreference(wrappedValue: Data(), SmartMailboxSettings.storageKey, store: settingsStore.defaults)
         // Decoded once at init and again only when the persisted payload
         // changes — body evaluation never re-runs the JSON decode.
         _settings = State(initialValue: SmartMailboxSettings.load(from: settingsStore.defaults))
@@ -78,7 +78,7 @@ public struct SmartViewsSection: View {
             ) { self.editing = nil }
         }
         .onChange(of: settingsData) { _, data in
-            // External writers (editor sheet, sidebar) share this AppStorage
+            // External writers (editor sheet, sidebar) share this setting
             // key, so the cached value follows the persisted payload.
             settings = (try? JSONDecoder().decode(SmartMailboxSettings.self, from: data)) ?? .defaults
         }

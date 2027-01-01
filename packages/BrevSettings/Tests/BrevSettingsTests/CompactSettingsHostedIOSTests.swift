@@ -287,7 +287,7 @@ struct CompactSettingsHostedIOSTests {
         check: @MainActor (UIWindow) async throws -> Void
     ) async throws {
         let content = view
-            .defaultAppStorage(defaults)
+            .brevPreferenceStore(defaults)
             .brevTheme(accessibility ? .graphite : .brevPaper)
             .environment(\.horizontalSizeClass, .compact)
             .environment(\.dynamicTypeSize, accessibility ? .accessibility3 : .large)

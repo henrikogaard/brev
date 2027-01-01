@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevDesign
 import SwiftUI
 
 /// Cross-platform menu commands shared by macOS and iOS.
@@ -31,8 +32,6 @@ public struct MailCommands: Commands {
     @FocusedValue(\.mailHelpActions) private var helpActions
     @FocusedValue(\.mailListSelectAll) private var listSelectAll
     @FocusedValue(\.mailTriageAction) private var triageAction
-    @AppStorage("folders.showIcons") private var showSidebarIcons = true
-    @AppStorage(FolderAliasPreferencesStorage.storageKey) private var folderAliasData = Data()
 
     /// Creates the cross-platform command set.
     public init() {}
@@ -215,7 +214,6 @@ public struct MailCommands: Commands {
             MailCommandsMoveSubmenu(
                 destinations: moveFolderCandidates,
                 sourceID: navigation?.selectedSourceID,
-                folderAliasData: folderAliasData,
                 capabilities: mailBackendCapabilities,
                 canMove: messageCommandState.canMove,
                 onMove: { destination in
@@ -362,7 +360,7 @@ public struct MailCommands: Commands {
         .disabled(navigation?.hasSelectedMessage != true)
         Divider()
 
-        Toggle(String(localized: "Show Sidebar Icons", bundle: .module), isOn: $showSidebarIcons)
+        MailCommandsSidebarIconsToggle()
 
         Divider()
 
@@ -438,15 +436,24 @@ public struct MailCommands: Commands {
     #endif
 }
 
+/// Reads its setting in a view of its own, so the menus aren't rebuilt when a setting is saved.
+private struct MailCommandsSidebarIconsToggle: View {
+    @BrevPreference("folders.showIcons") private var showSidebarIcons = true
+
+    var body: some View {
+        Toggle(String(localized: "Show Sidebar Icons", bundle: .module), isOn: $showSidebarIcons)
+    }
+}
+
 /// Defers decoding folder aliases and building the Move submenu buttons until
 /// the submenu's inputs change or the menu opens (#269).
 private struct MailCommandsMoveSubmenu: View {
     let destinations: [Folder]
     let sourceID: MailSourceID?
-    let folderAliasData: Data
     let capabilities: BackendCapabilities
     let canMove: Bool
     let onMove: (Folder) -> Void
+    @BrevPreference(FolderAliasPreferencesStorage.storageKey) private var folderAliasData = Data()
 
     var body: some View {
         Menu(String(localized: "Move", bundle: .module)) {

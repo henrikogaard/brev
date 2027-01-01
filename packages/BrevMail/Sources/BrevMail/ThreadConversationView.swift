@@ -234,13 +234,13 @@ public struct ThreadConversationView: View {
     @State private var manualAISummaryTask: Task<Void, Never>?
     @State private var loadedPlainTextByMessageID: [MessageHeader.ID: String] = [:]
     @State private var cachedBodyRevision = 0
-    @AppStorage(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
-    @AppStorage(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
-    @AppStorage(AIWriterSettings.Key.proactiveOnDeviceTriageEnabled)
+    @BrevPreference(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
+    @BrevPreference(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
+    @BrevPreference(AIWriterSettings.Key.proactiveOnDeviceTriageEnabled)
     private var proactiveOnDeviceTriageEnabled = false
-    @AppStorage(MailboxViewPreferenceKey.threadMessageOrder)
+    @BrevPreference(MailboxViewPreferenceKey.threadMessageOrder)
     private var threadMessageOrderRaw = MailboxThreadOrder.oldestFirst.rawValue
-    @AppStorage(LocalMessageWorkflowStateStorage.storageKey)
+    @BrevPreference(LocalMessageWorkflowStateStorage.storageKey)
     private var localWorkflowStateData = Data()
     @Environment(\.localMessageWorkflowReaderState) private var injectedWorkflowState
 

@@ -434,6 +434,10 @@ public actor UserDefaultsMutationQueue: OfflineMutationQueue {
     }
 
     private func save(_ items: [PendingMutation]) throws {
+        guard !items.isEmpty else {
+            defaults.removeObject(forKey: storageKey)
+            return
+        }
         let data = try JSONEncoder().encode(items)
         defaults.set(data, forKey: storageKey)
     }
@@ -492,7 +496,15 @@ public actor UserDefaultsMutationConflictStore: OfflineMutationConflictStore {
 
     public func conflicts() async throws -> [MutationConflict] {
         let items = try load()
-        if defaults.data(forKey: storageKey) != nil { try save(items) }
+        // Every write to UserDefaults updates all views that read a setting, and
+        // this list is read often. Only rewrite what must not stay as it is: a
+        // legacy send with its text, or the empty list that older versions kept.
+        let holdsDraftText = items.contains {
+            if case .send = $0.mutation.kind { true } else { false }
+        }
+        if holdsDraftText || (items.isEmpty && defaults.object(forKey: storageKey) != nil) {
+            try save(items)
+        }
         return items
     }
 
@@ -512,6 +524,10 @@ public actor UserDefaultsMutationConflictStore: OfflineMutationConflictStore {
     }
 
     private func save(_ items: [MutationConflict]) throws {
+        guard !items.isEmpty else {
+            defaults.removeObject(forKey: storageKey)
+            return
+        }
         let data = try JSONEncoder().encode(items)
         defaults.set(data, forKey: storageKey)
     }

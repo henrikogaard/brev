@@ -828,6 +828,27 @@ struct AvatarResolverTests {
         #expect(maxConcurrent >= 1)
     }
 
+    @Test("saving an avatar does not hold back the next sender")
+    func savingDoesNotHoldASlot() async {
+        let avatarCache = BlockingAvatarCache()
+        let resolver = AvatarResolver(
+            preferences: .default,
+            urlSession: Self.urlSession(recorder: AvatarRequestRecorder()),
+            contactPhotoProvider: NoContactPhotoProvider(),
+            avatarCache: avatarCache,
+            maxConcurrentResolutions: 1
+        )
+        let first = Task { await resolver.resolve(email: "first@example.test", displayName: nil) }
+        await avatarCache.waitUntilSaving()
+
+        let second = Task { await resolver.resolve(email: "second@example.test", displayName: nil) }
+        await avatarCache.waitUntilLookedUp("second@example.test")
+
+        await avatarCache.finishSaving()
+        #expect(await first.value.source == .initials)
+        #expect(await second.value.source == .initials)
+    }
+
     @Test("concurrency limiter re-checks inFlight after acquiring a slot")
     func concurrencyLimiterDedupsSameEmailAfterSlotWait() async {
         // Many concurrent resolves for one email must share a single cascade
@@ -1077,4 +1098,44 @@ private actor ConcurrencyTrackingContactPhotoProvider: AvatarContactPhotoProvidi
 
     var maxConcurrentAccesses: Int { maxActive }
     var totalAccesses: Int { total }
+}
+
+/// Holds every save until the test lets it finish.
+private actor BlockingAvatarCache: AvatarCacheStoring {
+    private var isFinished = false
+    private var saves: [CheckedContinuation<Void, Never>] = []
+    private var lookups: Set<String> = []
+
+    func cachedAvatar(for email: String, preferences _: AvatarPreferences, now _: Date) -> ResolvedAvatar? {
+        lookups.insert(email)
+        return nil
+    }
+
+    func store(_: ResolvedAvatar, preferences _: AvatarPreferences, expiresAt _: Date, now _: Date) async {
+        guard !isFinished else { return }
+        await withCheckedContinuation { saves.append($0) }
+    }
+
+    func clear() {}
+
+    func waitUntilSaving() async {
+        while saves.isEmpty {
+            await Task.yield()
+        }
+    }
+
+    /// Gives up after two seconds, so a held slot fails the test instead of stopping it.
+    func waitUntilLookedUp(_ email: String) async {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !lookups.contains(email), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(lookups.contains(email))
+    }
+
+    func finishSaving() {
+        isFinished = true
+        saves.forEach { $0.resume() }
+        saves.removeAll()
+    }
 }

@@ -231,7 +231,7 @@ private struct SettingsSidebarRowStyle: ButtonStyle {
 }
 
 private struct SettingsSidebarRow<Label: View>: View {
-    @AppStorage(MailboxViewPreferenceKey.listDensity) private var densityRaw = MailboxListDensity.platformDefault.rawValue
+    @BrevPreference(MailboxViewPreferenceKey.listDensity) private var densityRaw = MailboxListDensity.platformDefault.rawValue
     @Environment(\.brevTheme) private var theme
     @State private var isHovered = false
     let isSelected: Bool
@@ -276,7 +276,7 @@ private struct SettingsSidebarRow<Label: View>: View {
 /// A page's icon and name in a list of pages.
 struct SettingsPageLabel: View {
     /// The mail sidebar's choice of icons counts here too.
-    @AppStorage(FolderPreferences.Key.showIcons) private var showsIcons = true
+    @BrevPreference(FolderPreferences.Key.showIcons) private var showsIcons = true
     @Environment(\.brevTheme) private var theme
     private let title: String
     private let symbolName: String

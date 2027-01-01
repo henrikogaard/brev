@@ -126,6 +126,10 @@ public final class CalendarBrowsingModel {
     /// cache is loaded before they reveal so a cold window cannot
     /// report a miss on data it never read.
     private var didLoad = false
+    /// Counts the reads of the cache. One that began earlier can finish later, and must not
+    /// put back older items.
+    private var startedReads = 0
+    private var shownRead = 0
     /// The bounded read model over `events` for the active interval
     /// (ADR-0089) — recomputed once per load/navigation, never per cell.
     public private(set) var projection = PIMOccurrenceProjection(
@@ -602,6 +606,8 @@ public final class CalendarBrowsingModel {
             events = []
             return
         }
+        startedReads += 1
+        let read = startedReads
         var all: [PIMEvent] = []
         var failedSources: [String] = []
         for sourceID in cacheSourceIDs {
@@ -616,9 +622,10 @@ public final class CalendarBrowsingModel {
                 failedSources.append(sourceName(for: sourceID))
             }
         }
-        events = all.sorted {
-            ($0.start ?? .distantPast) < ($1.start ?? .distantPast)
-        }
+        let sorted = await Self.sorted(all)
+        guard read > shownRead else { return }
+        shownRead = read
+        events = sorted
         if failedSources.isEmpty {
             lastError = nil
         } else {
@@ -630,29 +637,46 @@ public final class CalendarBrowsingModel {
         }
     }
 
+    /// Runs off the main actor, since a calendar can hold thousands of events.
+    private nonisolated static func sorted(_ events: [PIMEvent]) async -> [PIMEvent] {
+        events.sorted {
+            ($0.start ?? .distantPast) < ($1.start ?? .distantPast)
+        }
+    }
+
     // MARK: - Sync
 
     /// User-initiated sync for one calendar source; reloads the cache
     /// afterward so the agenda reflects the fresh snapshot.
     public func syncNow(sourceID: PIMSource.ID) async {
-        guard sources.contains(where: { $0.id == sourceID }),
-              let eventSyncService, !syncingSourceIDs.contains(sourceID)
-        else { return }
-        syncingSourceIDs.insert(sourceID)
-        defer { syncingSourceIDs.remove(sourceID) }
-        var reason: String?
-        do {
+        await sync([sourceID])
+    }
+
+    private func sync(_ requestedIDs: [PIMSource.ID]) async {
+        guard let eventSyncService else { return }
+        let sourceIDs = requestedIDs.filter { id in
+            sources.contains { $0.id == id } && !syncingSourceIDs.contains(id)
+        }
+        guard !sourceIDs.isEmpty else { return }
+        syncingSourceIDs.formUnion(sourceIDs)
+        var unfinished = Set(sourceIDs)
+        defer { syncingSourceIDs.subtract(unfinished) }
+        let reasons = await PIMSyncPass.run(sourceIDs) { [collectionService] sourceID in
             try await collectionService?.retryMissingDiscovery(for: sourceID)
-            reason = try await eventSyncService.syncNow(sourceID: sourceID).failures.first?.message
-        } catch {
-            reason = error.localizedDescription
+            return try await eventSyncService.syncNow(sourceID: sourceID).failures.first?.message
+        } finished: { sourceID in
+            // The last one stays marked until its items are shown.
+            guard unfinished.count > 1 else { return }
+            unfinished.remove(sourceID)
+            syncingSourceIDs.remove(sourceID)
         }
-        // Reloading clears `lastError`, so the reason comes after it.
+        // Reloading clears `lastError`, so the reasons come after it.
         await load()
-        if let reason, let source = sources.first(where: { $0.id == sourceID }),
-           let failure = PIMProblem.unsavedSyncFailure(of: source, reason: reason) {
-            lastError = failure
+        let failures = sourceIDs.compactMap { id -> String? in
+            guard let reason = reasons[id], let source = sources.first(where: { $0.id == id }) else { return nil }
+            return PIMProblem.unsavedSyncFailure(of: source, reason: reason)
         }
+        if !failures.isEmpty { lastError = failures.joined(separator: "\n") }
     }
 
     /// Whether any source can run a Sync Now pass right now.
@@ -661,10 +685,9 @@ public final class CalendarBrowsingModel {
     }
 
     /// Syncs every syncable source — the toolbar's single Sync action.
+    /// The cache is reloaded once, after the last source.
     public func syncAll() async {
-        for source in sources where canSyncNow(source) {
-            await syncNow(sourceID: source.id)
-        }
+        await sync(sources.filter(canSyncNow).map(\.id))
     }
 
     var cacheSourceIDs: [PIMSource.ID] {
@@ -854,5 +877,46 @@ public final class CalendarBrowsingModel {
                 occurrenceIndex: nil
             )
         }
+    }
+}
+
+/// Syncs the sources of one browsing surface, a few at a time.
+///
+/// Each source has its own credential, cursors and cache, and the services run one source's
+/// collections in order, so sources never wait for or overwrite each other.
+enum PIMSyncPass {
+    /// Enough that one slow server doesn't hold up the rest, without a burst of requests.
+    static let maximumConcurrentSources = 3
+
+    /// Returns why sources failed, by source. `finished` runs when a source is done.
+    @MainActor
+    static func run(
+        _ sourceIDs: [PIMSource.ID],
+        sync: @escaping @Sendable (PIMSource.ID) async throws -> String?,
+        finished: (PIMSource.ID) -> Void
+    ) async -> [PIMSource.ID: String] {
+        var reasons: [PIMSource.ID: String] = [:]
+        var waiting = sourceIDs[...]
+        await withTaskGroup(of: (PIMSource.ID, String?).self) { group in
+            func startNext() {
+                guard let sourceID = waiting.popFirst() else { return }
+                group.addTask {
+                    do {
+                        return try await (sourceID, sync(sourceID))
+                    } catch {
+                        return (sourceID, error.localizedDescription)
+                    }
+                }
+            }
+            for _ in 0 ..< maximumConcurrentSources {
+                startNext()
+            }
+            for await (sourceID, reason) in group {
+                reasons[sourceID] = reason
+                finished(sourceID)
+                startNext()
+            }
+        }
+        return reasons
     }
 }

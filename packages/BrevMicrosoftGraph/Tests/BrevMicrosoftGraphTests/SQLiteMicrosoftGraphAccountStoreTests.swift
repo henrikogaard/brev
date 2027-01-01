@@ -288,6 +288,133 @@ struct SQLiteMicrosoftGraphAccountStoreTests {
         #expect(results.map(\.id) == ["match"])
     }
 
+    @Test("a chunked search returns exactly what a scan of every header returns, in the same order")
+    func chunkedSearchMatchesFullScan() async throws {
+        let store = try SQLiteMicrosoftGraphAccountStore(inMemory: true)
+        let count = SQLiteMicrosoftGraphAccountStore.searchChunkSize * 2 + 100
+        // Many headers share a date, also across the end of a chunk.
+        let headers = (0 ..< count).map { index in
+            Self.makeHeader(
+                id: "m\((index * 7919) % count)", folderID: ["inbox", "archive", "sent"][index % 3],
+                fromEmail: "sender\(index % 40)@contoso.com", subject: index % 5 == 0 ? "Årsmøte \(index)" : "Note \(index)",
+                date: Date(timeIntervalSince1970: 1_700_000_000 + Double(index / 300)),
+                isRead: index % 2 == 0, isFlagged: index % 11 == 0, hasAttachments: index % 7 == 0
+            )
+        }
+        try await store.upsertMessages(headers, accountID: "a", mailboxKey: "me")
+        try await store.upsertMessages([Self.makeHeader(id: "other", date: .now)], accountID: "a", mailboxKey: "shared:x@y.z")
+        let ordered = headers.sorted { ($1.date, $0.id) < ($0.date, $1.id) }
+        let day = Date(timeIntervalSince1970: 1_700_000_000) ... Date(timeIntervalSince1970: 1_700_000_002)
+        let queries = [
+            SearchQuery(), SearchQuery(text: "arsmote"), SearchQuery(text: "no such words"), SearchQuery(text: "å"),
+            SearchQuery(text: "note", folderID: "inbox"), SearchQuery(text: "note", folderIDs: ["inbox", "sent"]),
+            SearchQuery(from: "sender7@"), SearchQuery(text: "note", dateRange: day, isUnread: true),
+            SearchQuery(hasAttachments: true, isFlagged: true), SearchQuery(to: "me@contoso", subject: "ÅRS")
+        ]
+        for query in queries {
+            let all = ordered.filter(query.prepared().matches).map(\.id)
+            for limit in [1, 50, 700, Int.max] {
+                let found = try await store.searchCachedMessages(accountID: "a", mailboxKey: "me", query: query, limit: limit)
+                #expect(found.map(\.id) == Array(all.prefix(limit)))
+            }
+        }
+    }
+
+    @Test("later search chunks are read in date order without sorting the mailbox again")
+    func searchUsesDateOrderedIndexes() throws {
+        let store = try SQLiteMicrosoftGraphAccountStore(inMemory: true)
+        for (folders, index) in [
+            (0, "idx_graph_messages_date"),
+            (1, "idx_graph_messages_folder_bounded"),
+            (4, "idx_graph_messages_date")
+        ] {
+            let plan = try store.explainSearchQueryPlan(folderCount: folders).joined(separator: "\n")
+            #expect(plan.contains(index))
+            #expect(!plan.contains("TEMP B-TREE"))
+        }
+    }
+
+    @Test("a cancelled search stops")
+    func cancelledSearchStops() async throws {
+        let store = try SQLiteMicrosoftGraphAccountStore(inMemory: true)
+        try await store.upsertMessages([Self.makeHeader(id: "m", date: .now)], accountID: "a", mailboxKey: "me")
+        let search = Task {
+            while !Task.isCancelled {
+                await Task.yield()
+            }
+            return try await store.searchCachedMessages(accountID: "a", mailboxKey: "me", query: SearchQuery(), limit: 5)
+        }
+        search.cancel()
+        await #expect(throws: CancellationError.self) { try await search.value }
+    }
+
+    @Test("an unreadable header fails a search only when the search gets that far")
+    func damagedHeaderBehindTheLimit() async throws {
+        let (directory, url) = try Self.makeTempDatabaseURL()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try SQLiteMicrosoftGraphAccountStore(databaseURL: url)
+        try await store.upsertMessages(
+            (0 ..< 100).map { Self.makeHeader(id: "m\($0)", date: Date(timeIntervalSince1970: Double(1000 - $0))) },
+            accountID: "a", mailboxKey: "me"
+        )
+        var db: OpaquePointer?
+        #expect(sqlite3_open(url.path, &db) == SQLITE_OK)
+        #expect(sqlite3_exec(db, "UPDATE graph_messages SET header_json = x'00' WHERE message_id = 'm60';", nil, nil, nil) ==
+            SQLITE_OK)
+        sqlite3_close(db)
+        let found = try await store.searchCachedMessages(accountID: "a", mailboxKey: "me", query: SearchQuery(), limit: 60)
+        #expect(found.map(\.id) == (0 ..< 60).map { "m\($0)" })
+        await #expect(throws: (any Error).self) {
+            try await store.searchCachedMessages(accountID: "a", mailboxKey: "me", query: SearchQuery(), limit: 61)
+        }
+    }
+
+    @Test("a cache from an earlier build gets the date index and keeps its version")
+    func dateIndexIsAddedToExistingCache() async throws {
+        let (directory, url) = try Self.makeTempDatabaseURL()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do { _ = try SQLiteMicrosoftGraphAccountStore(databaseURL: url) }
+        var db: OpaquePointer?
+        #expect(sqlite3_open(url.path, &db) == SQLITE_OK)
+        #expect(sqlite3_exec(db, "DROP INDEX idx_graph_messages_date;", nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(db)
+        let store = try SQLiteMicrosoftGraphAccountStore(databaseURL: url)
+        #expect(try store.explainSearchQueryPlan(folderCount: 0).joined().contains("idx_graph_messages_date"))
+        #expect(SQLiteMicrosoftGraphAccountStore.currentSchemaVersion == 1)
+    }
+
+    @Test("cached mail opens while a sync is in the middle of a write")
+    func readsDoNotWaitForWrites() async throws {
+        let (directory, url) = try Self.makeTempDatabaseURL()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try SQLiteMicrosoftGraphAccountStore(databaseURL: url)
+        try await store.upsertFolders([Folder(id: "inbox", name: "Inbox", role: .inbox)], accountID: "a", mailboxKey: "me")
+        try await store.upsertMessages([Self.makeHeader(id: "m", date: .now)], accountID: "a", mailboxKey: "me")
+        try await store.storeBody(MessageBody(messageID: "m", html: "", plainText: "Text"), accountID: "a", mailboxKey: "me")
+        try await store.storeRawMessageData(Data("raw".utf8), accountID: "a", mailboxKey: "me", messageID: "m")
+        try await store.storeAttachment(Data("file".utf8), accountID: "a", mailboxKey: "me", attachmentID: "f")
+        try await store.upsertStagedDraft(
+            MicrosoftGraphStagedDraft(draft: Draft(id: "d", to: [], subject: "", htmlBody: "")), accountID: "a", mailboxKey: "me"
+        )
+        // The store holds its write lock and an open transaction while this closure runs.
+        try await store.changeStagedDraft(idOrRemoteID: "d", accountID: "a", mailboxKey: "me") { draft in
+            let done = DispatchSemaphore(value: 0)
+            _ = Task.detached { () async throws in
+                #expect(try await store.folders(accountID: "a", mailboxKey: "me").count == 1)
+                #expect(try await store.message(accountID: "a", mailboxKey: "me", messageID: "m")?.id == "m")
+                #expect(try await store.messages(accountID: "a", mailboxKey: "me", ids: ["m", "n"]).count == 1)
+                #expect(try await store.cachedBody(accountID: "a", mailboxKey: "me", messageID: "m")?.plainText == "Text")
+                #expect(try await store
+                    .cachedRawMessageData(accountID: "a", mailboxKey: "me", messageID: "m") == Data("raw".utf8))
+                #expect(try await store
+                    .cachedAttachment(accountID: "a", mailboxKey: "me", attachmentID: "f") == Data("file".utf8))
+                done.signal()
+            }
+            #expect(done.wait(timeout: .now() + 5) == .success)
+            return draft
+        }
+    }
+
     @Test("removeAccount purges every table for one account while preserving other accounts")
     func perAccountRemovalPurge() async throws {
         let store = try SQLiteMicrosoftGraphAccountStore(inMemory: true)

@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevDesign
 import BrevSettings
 import Foundation
 
@@ -110,7 +111,7 @@ extension MailSingleKeyShortcut {
 
 /// Routes resolved single-key presses from a focused pane to its row actions.
 struct MailSingleKeyShortcutModifier: ViewModifier {
-    @AppStorage(MailKeyboardPreferences.singleKeyShortcuts) private var enabled = true
+    @BrevPreference(MailKeyboardPreferences.singleKeyShortcuts) private var enabled = true
     let focused: Bool
     let perform: (MailSingleKeyShortcut) -> Bool
 

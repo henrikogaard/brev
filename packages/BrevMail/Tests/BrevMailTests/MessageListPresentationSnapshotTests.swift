@@ -785,6 +785,70 @@ struct MessageListPresentationSnapshotTests {
         return calendar
     }
 
+    @Test("older mail still joins the list quickly when snoozed or done messages are elsewhere")
+    func tailAppendWithUnrelatedWorkflowState() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let source = MailSourceID(accountID: "account", mailboxID: "mailbox")
+        let other = MailSourceID(accountID: "other", mailboxID: "mailbox")
+        let first = (0 ..< 4).map { Self.header(id: "m-\($0)", threadID: "t-\($0)", date: now.addingTimeInterval(-Double($0))) }
+        let page = [Self.header(id: "m-4", threadID: "t-1", date: now.addingTimeInterval(-10)),
+                    Self.header(id: "m-5", threadID: "t-5", date: now.addingTimeInterval(-11))]
+        let combined = first + page
+        func snooze(_ id: String, _ source: MailSourceID) -> LocalMessageSnooze {
+            .init(messageID: .init(sourceID: source, messageID: id), wakeAt: now.addingTimeInterval(60), createdAt: now)
+        }
+        func done(_ id: String, _ source: MailSourceID) -> LocalMessageDone {
+            .init(messageID: .init(sourceID: source, messageID: id), completedAt: now)
+        }
+        func visible(_ headers: [MessageHeader], _ state: LocalMessageWorkflowState) -> [MessageHeader] {
+            LocalMessageWorkflowVisibilityPolicy.headers(headers, sourceID: source, mode: .active, state: state, now: now)
+        }
+        func build(_ headers: [MessageHeader], _ state: LocalMessageWorkflowState) -> MessageListPresentationSnapshot {
+            let shown = visible(headers, state)
+            var threads = Set<String>()
+            return MessageListPresentationSnapshot(
+                headers: shown.filter { threads.insert($0.threadID).inserted }, pinnedMessageIDs: [], groupByDate: true,
+                collapsedDateSectionIDs: [], referenceDate: now, calendar: Self.calendar, sourceHeaders: headers,
+                filteredUngroupedHeaders: shown, navigationHeaders: shown, sourceID: source, groupsThreads: true
+            )
+        }
+        // (state, whether the quick path may be used)
+        let cases: [(LocalMessageWorkflowState, Bool)] = [
+            (.init(snoozes: [snooze("m-1", other)], doneMessages: [done("m-5", other)]), true),
+            (.init(snoozes: [snooze("gone", source)], doneMessages: [done("gone", source)]), true),
+            (.init(doneMessages: [done("m-3", source)]), true),
+            (.init(doneMessages: [done("m-1", source)]), false),
+            (.init(doneMessages: [done("m-5", source)]), false),
+            (.init(snoozes: [snooze("m-3", source)]), false),
+            (.init(snoozes: [snooze("m-5", source)]), false),
+        ]
+        for (state, quick) in cases {
+            let key = Self.key(collapsedDateSectionIDs: [], workflowState: state, calendarDay: Self.calendar.startOfDay(for: now))
+            let cache = MessageListPresentationSnapshotCache()
+            _ = cache.snapshot(for: key, headers: first) { build(first, state) }
+            let accepted = cache.appendTailInPlace(
+                previousHeaders: first, appended: page, newHeaders: combined, calendar: Self.calendar, now: now,
+                workflowProjection: {
+                    LocalMessageWorkflowConversationProjection(
+                        candidates: combined.map { .init(sourceID: source, header: $0) }, state: state, now: now
+                    )
+                }
+            )
+            #expect(accepted == quick)
+            guard accepted else { continue }
+            let extended = cache.snapshot(for: key, headers: combined) { build([], state) }
+            let rebuilt = build(combined, state)
+            #expect(extended.headers == rebuilt.headers)
+            #expect(extended.filteredUngroupedHeaders == rebuilt.filteredUngroupedHeaders)
+            #expect(extended.navigationHeaders == rebuilt.navigationHeaders)
+            #expect(extended.dateSections == rebuilt.dateSections)
+            #expect(extended.unreadHeaderCount == rebuilt.unreadHeaderCount)
+            for thread in Set(combined.map(\.threadID)) {
+                #expect(extended.headersByThreadID[thread] == rebuilt.headersByThreadID[thread])
+            }
+        }
+    }
+
     private static func key(
         collapsedDateSectionIDs: Set<MessageListDateSection.ID>,
         filter: MailboxFilterQuery = .none,

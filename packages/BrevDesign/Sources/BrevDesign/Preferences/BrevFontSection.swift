@@ -65,14 +65,14 @@ public enum BrevFontSection: String, Sendable, Hashable, CaseIterable, Identifia
 /// Live font family for one section, updating when its preference changes.
 @propertyWrapper
 public struct SectionFontFamily: DynamicProperty {
-    @AppStorage private var sectionRaw: String
-    @AppStorage private var legacyRaw: String
+    @BrevPreference private var sectionRaw: String
+    @BrevPreference private var legacyRaw: String
     private let section: BrevFontSection
 
     public init(_ section: BrevFontSection, store: UserDefaults? = nil) {
         self.section = section
-        _sectionRaw = AppStorage(wrappedValue: "", section.preferenceKey, store: store)
-        _legacyRaw = AppStorage(
+        _sectionRaw = BrevPreference(wrappedValue: "", section.preferenceKey, store: store)
+        _legacyRaw = BrevPreference(
             wrappedValue: MailboxFontFamily.system.rawValue,
             MailboxViewPreferenceKey.fontFamily,
             store: store
