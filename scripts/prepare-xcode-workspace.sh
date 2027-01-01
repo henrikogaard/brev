@@ -51,6 +51,7 @@ run_tuist() {
 
 cd "$ROOT"
 
+source "$ROOT/scripts/require-native-host.sh"
 echo "==> Resolving Tuist dependencies"
 run_tuist install
 

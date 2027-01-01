@@ -80,6 +80,13 @@ The Mac menu shows inboxes from the visible profile and honors unread badge pref
 
 ## Local Development & Isolated Mock QA
 
+Personal Macs with the local-job launcher refuse native verification in the
+desktop launch, layout, performance and package test scripts. A mock app can
+still open windows. Even the build environment check runs a native mail smoke
+test with Keychain access. Use `scripts/desktop-compact-layout-check.sh` without
+runtime flags for a source check. Keep direct Swift commands on the designated
+build host. A script check cannot intercept raw SwiftPM invocations.
+
 - **Daily-driver protection (Hard Rule):** All local development and QA builds use `script/build_and_run.sh`'s dated Test identity (`Brev Test (YYYY-MM-DD).app`) and never replace or kill `/Applications/Brev.app`. Only an explicit `--release-main --live` run from clean `origin/main` updates `/Applications/Brev.app`.
 - **Strict isolated mock (`--isolated-mock`):** Runs under a fresh per-run UUID bundle ID, pure App Sandbox entitlement (zero network, zero App Group, zero Contacts/Calendar), in-memory mock stores, and a private container so automated/UI tests cannot touch real user data.
 - **Content-QA mock (`--isolated-mock-content-qa`):** Adds `network.client`, `files.user-selected.read-only` and `print` to the isolated UUID sandbox for WebKit, attachment picker and print preview checks. App Groups, broad filesystem access and live accounts remain blocked. The normal macOS app also needs `com.apple.security.print` for the system print dialog.

@@ -4,6 +4,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$ROOT/scripts/require-native-host.sh"
 cd "$ROOT"
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/brev-imap-smtp-local-smoke.XXXXXX")"

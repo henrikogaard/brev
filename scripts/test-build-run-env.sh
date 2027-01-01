@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$ROOT/scripts/require-native-host.sh"
 ISOLATED_MOCK_REQUESTED=0
 TMP_ENV="$(mktemp)"
 TMP_SETUP_ENV="$(mktemp -u)"

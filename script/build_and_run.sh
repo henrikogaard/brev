@@ -750,7 +750,7 @@ build_app() {
   fi
 
   set +e
-  xcodebuild \
+  xcodebuild -jobs 4 \
     -workspace "$ROOT_DIR/$WORKSPACE" \
     -scheme "$SCHEME" \
     -configuration "$CONFIGURATION" \
@@ -1210,6 +1210,12 @@ debug_app() {
 }
 
 parse_args "$@"
+# Even --print-config queries the signing keychain. Stop before inspecting
+# local identities, stopping an app or preparing the Xcode workspace.
+case "$MODE" in
+  setup-env|stamp-config|preflight) ;;
+  *) source "$ROOT_DIR/scripts/require-native-host.sh" ;;
+esac
 configure_build_identity
 validate_build_request
 

@@ -7,6 +7,7 @@
 # BREV_IOS_DEVICE.
 
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/require-native-host.sh"
 
 runtime="${BREV_IOS_RUNTIME:-}"
 device="${BREV_IOS_DEVICE:-}"

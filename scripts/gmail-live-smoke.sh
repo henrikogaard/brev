@@ -149,6 +149,7 @@ if [[ $sign_in -eq 1 ]]; then
     echo "gmail-live-smoke: --sign-in needs BREV_LIVE_GMAIL_CLIENT_ID (and BREV_LIVE_GMAIL_CLIENT_SECRET if the client has one)" >&2
     exit 2
   fi
+  source "$ROOT/scripts/require-native-host.sh"
   SIGN_IN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/brev-gmail-sign-in.XXXXXX")"
   trap 'rm -rf "$SIGN_IN_DIR"' EXIT
   cat >"$SIGN_IN_DIR/sign_in.py" <<'PY_EOF'

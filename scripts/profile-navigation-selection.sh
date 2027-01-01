@@ -10,6 +10,9 @@ if ! mkdir -m 700 "$OUT"; then
 fi
 OUT="$(cd "$OUT" && pwd)"
 clean_env=(env -i "HOME=$HOME" "PATH=$PATH" "TMPDIR=${TMPDIR:-/tmp}")
+if [[ "${MAC_JOB_CLASS:-}" == apple ]]; then
+  clean_env+=("MAC_JOB_CLASS=apple")
+fi
 if [[ -n "${DEVELOPER_DIR:-}" ]]; then
   clean_env+=("DEVELOPER_DIR=$DEVELOPER_DIR")
 fi
@@ -99,6 +102,7 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+source "$ROOT/scripts/require-native-host.sh"
 trap 'exit 130' INT
 trap 'exit 143' TERM
 is_test_descendant() {
@@ -113,7 +117,7 @@ is_test_descendant() {
   done
   return 1
 }
-"${clean_env[@]}" swift build -c release --package-path "$ROOT/packages/BrevMail" --build-tests \
+"${clean_env[@]}" swift build -c release --jobs 4 --package-path "$ROOT/packages/BrevMail" --build-tests \
   -Xswiftc -enable-testing > "$OUT/build.log" 2>&1
 notification="eu.brevmail.brev.profile.$("${clean_env[@]}" uuidgen)"
 # Cold Time Profiler launches on hosted Macs can take over two minutes.

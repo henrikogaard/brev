@@ -241,6 +241,7 @@ if [[ "$RUN_RUNTIME" -ne 1 ]]; then
   exit 0
 fi
 
+source "$ROOT/scripts/require-native-host.sh"
 echo "==> mock app launch"
 BREV_VERIFY_STABILITY_SECONDS="${BREV_VERIFY_STABILITY_SECONDS:-4}" \
   "$ROOT/script/build_and_run.sh" --mock --verify

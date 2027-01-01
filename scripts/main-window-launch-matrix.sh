@@ -78,6 +78,8 @@ if [[ -n "$(running_pid)" ]]; then
   exit 2
 fi
 
+source "$(dirname "${BASH_SOURCE[0]}")/require-native-host.sh"
+
 # Launches once and reports whether the app is still running after the settle
 # time. Quits the app before returning.
 launch_survives() {

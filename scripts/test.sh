@@ -40,6 +40,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+source "$ROOT/scripts/require-native-host.sh"
 # Shipping packages only.
 PACKAGES=(
     BrevAI
@@ -53,6 +54,9 @@ PACKAGES=(
 )
 
 cd "$ROOT"
+
+echo "── personal desktop guard ──"
+/bin/bash scripts/test-native-host.sh
 
 echo "── build/run env ──"
 scripts/test-build-run-env.sh
@@ -146,7 +150,7 @@ fi
 for pkg in "${PACKAGES[@]}"; do
     echo "── ${pkg} ──"
     if [[ -f "packages/${pkg}/Package.swift" && -d "packages/${pkg}/Tests" ]]; then
-        test_args=(--disable-build-manifest-caching --package-path "packages/${pkg}")
+        test_args=(--jobs 4 --disable-build-manifest-caching --package-path "packages/${pkg}")
         if [[ "$pkg" == "BrevDesign" ]]; then
             # Xcode 27's Swift Testing host can crash after both BrevDesign
             # suites pass when the helper uses its default worker scheduling.
@@ -156,7 +160,7 @@ for pkg in "${PACKAGES[@]}"; do
         fi
         swift test "${test_args[@]}"
     elif [[ -f "packages/${pkg}/Package.swift" ]]; then
-        swift build --disable-build-manifest-caching --package-path "packages/${pkg}"
+        swift build --jobs 4 --disable-build-manifest-caching --package-path "packages/${pkg}"
     elif [[ -f "packages/${pkg}/Project.swift" ]]; then
         mise exec -- tuist test "${pkg}" --clean --no-binary-cache --no-selective-testing
     else

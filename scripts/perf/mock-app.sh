@@ -17,6 +17,7 @@ mock_app_bundle() {
     echo "perf: $bundle is not an isolated-mock test build (bundle id ${identifier:-missing})" >&2
     exit 2
   fi
+  source "$(dirname "${BASH_SOURCE[0]}")/../require-native-host.sh"
   printf '%s\n' "$bundle"
 }
 

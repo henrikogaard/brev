@@ -37,9 +37,15 @@ Commits. Keep related steps in one PR.
 
 ## Verification and release
 
-- Run checks on the designated remote Apple build host. Choose the affected
-  package or target, e.g. `swift test --package-path packages/BrevBackend`,
-  `tuist generate`, `tuist build BrevMacOS` or `tuist build BrevIOS`.
+- Never build or test anything that could touch a personal Mac desktop without
+  explicit approval for that Mac and step. Includes raw SwiftPM, AppKit tests,
+  snapshots, preview apps, Keychain and permission prompts, even in mock mode.
+  Check scripts first. Keep native checks on the designated development Mac.
+  Never transfer work automatically or treat failed remoting as permission.
+- Prefer static checks such as `scripts/desktop-compact-layout-check.sh`
+  without runtime flags. On the Apple build host choose the affected
+  package or target, e.g. `swift test --jobs 4 --package-path packages/BrevBackend`,
+  `tuist generate --no-open`, `tuist build BrevMacOS` or `tuist build BrevIOS`.
 - Use `scripts/lint.sh` for Swift changes. It checks formatting too.
   For install or build environment changes, run `scripts/test-build-run-env.sh`.
 - Verify new and changed views in a rendered build and cover them with snapshot
