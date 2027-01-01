@@ -50,9 +50,7 @@ struct BrevApp: App {
     @State private var didStartWithoutAccounts = false
     @State private var isShowingPrivacyOnboardingSheet = false
     @State private var settingsMailboxContextStore = SettingsMailboxContextStore()
-    @State private var isShowingAddAccountSheet = false
-    /// The account the setup sheet signs in to again. Empty adds a new one.
-    @State private var addAccountPrefillEmail = ""
+    @State private var accountSetupRequest: MailAccountSetupRequest?
     @State private var showRestoreErrorAlert = false
     /// Hoisted so brev://event deep links can reveal a record in the
     /// shared instance (#10); the Calendar view renders this model.
@@ -171,7 +169,7 @@ struct BrevApp: App {
             onReauthorizeGooglePIMSource: { accountID, kind in
                 _ = try await session.reauthorizeGooglePIMSource(accountID: accountID, kind: kind)
             },
-            onAddAccount: { isShowingAddAccountSheet = true },
+            onAddAccount: { accountSetupRequest = MailAccountSetupRequest() },
             onSignOut: { account in await session.signOut(account: account) },
             onRemoveAccount: { account, deleteLinkedSourceCache in
                 await session.removeAccount(
@@ -186,8 +184,7 @@ struct BrevApp: App {
                 await session.revokesProviderAccessOnRemoval(of: account)
             },
             onSignInRestoredAccount: { entry in
-                addAccountPrefillEmail = entry.account.emailAddress
-                isShowingAddAccountSheet = true
+                accountSetupRequest = MailAccountSetupRequest(emailAddress: entry.account.emailAddress)
             },
             onAIProviderConfigurationChanged: {
                 await session.reloadConfiguredAIBackends()
@@ -202,16 +199,18 @@ struct BrevApp: App {
         )
         .environment(\.openURL, browserOpenURLAction)
         .brevRootAppearance(session: session)
-        .sheet(isPresented: $isShowingAddAccountSheet) { addAccountSheet }
+        .sheet(item: $accountSetupRequest) { accountSetupSheet(for: $0) }
         .accountSourceOnboarding(session: session, isAvailable: !isShowingAddAccountSheet)
     }
 
-    private var addAccountSheet: some View {
+    private var isShowingAddAccountSheet: Bool { accountSetupRequest != nil }
+
+    private func accountSetupSheet(for request: MailAccountSetupRequest) -> some View {
         MailAccountSetupSheet(
             session: session,
-            initialEmailAddress: addAccountPrefillEmail
+            initialEmailAddress: request.emailAddress
         ) {
-            isShowingAddAccountSheet = false
+            accountSetupRequest = nil
         }
         // Presented from outside `.brevRootAppearance`, so it resolves the
         // persisted theme and color scheme itself.
@@ -249,8 +248,7 @@ struct BrevApp: App {
                             guard session.reauthenticate(account: account) == .credentialsRequired else {
                                 return
                             }
-                            addAccountPrefillEmail = account.emailAddress
-                            isShowingAddAccountSheet = true
+                            accountSetupRequest = MailAccountSetupRequest(emailAddress: account.emailAddress)
                         },
                         onSettingsMailboxContextChange: { settingsMailboxContextStore.update($0) },
                         signatureContextProvider: { account in
@@ -371,11 +369,11 @@ struct BrevApp: App {
                 Text(verbatim: confirmation.alertMessage)
             }
             // While Settings is open it presents the add-account sheet itself.
-            .sheet(isPresented: Binding(
-                get: { isShowingAddAccountSheet && !showSettings },
-                set: { isShowingAddAccountSheet = $0 }
-            )) {
-                addAccountSheet
+            .sheet(item: Binding(
+                get: { showSettings ? nil : accountSetupRequest },
+                set: { accountSetupRequest = $0 }
+            )) { request in
+                accountSetupSheet(for: request)
             }
             .accountSourceOnboarding(
                 session: session, isAvailable: !isShowingAddAccountSheet && !showSettings && readerCommandHandoff == nil
@@ -472,7 +470,6 @@ struct BrevApp: App {
             }
             .onChange(of: isShowingAddAccountSheet) { _, isPresented in
                 if !isPresented {
-                    addAccountPrefillEmail = ""
                     presentPrivacyOnboardingIfNeeded(hasReaderCommandHandoff: readerCommandHandoff != nil)
                 }
             }
