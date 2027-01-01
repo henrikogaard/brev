@@ -24,8 +24,8 @@ struct AccountUnsyncedChangesTests {
     private static let calendar = PIMSource(
         id: "cal", kind: .calendar, provider: .google, linkedAccountID: "acct-1", displayName: "Calendar (Google)"
     )
-    private static let removal = "Brev removes this account and its mail from this device."
-        + " Nothing is deleted from the server."
+    private static let removal = "Brev removes this account. Text from attachments can remain in search."
+        + " To clear it first, go to Storage. Nothing is deleted from the server."
     private static let signOut = "You will need to sign in again to read this account's mail in Brev."
     private static let otherDevices = " If you use Brev with this Google account on other devices,"
         + " you may need to sign in again there."
@@ -52,6 +52,8 @@ struct AccountUnsyncedChangesTests {
     @Test("signing out names the same losses as removing the account")
     func signOutNamesLosses() {
         #expect(AccountsSectionPresentation.signOutMessage(.init()) == Self.signOut)
+        #expect(AccountsSectionPresentation.signOutMessage(.init(linkedSources: [Self.calendar]))
+            == Self.signOut + " Linked calendars, contacts and tasks stay on this device as read-only copies.")
         #expect(AccountsSectionPresentation.signOutMessage(.init(unsyncedChanges: .init(mail: 4, linkedSources: 2)))
             == Self.signOut + " 4 mail drafts and changes exist only on this device and will be lost."
             + " 2 unsynced calendar, contact and task changes will be lost.")

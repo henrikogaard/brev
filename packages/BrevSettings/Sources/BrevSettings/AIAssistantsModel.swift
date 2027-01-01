@@ -230,7 +230,7 @@ final class AIAssistantsModel {
             name: String(localized: "No AI", bundle: .module),
             status: isOff
                 ? String(localized: "AI is off", bundle: .module)
-                : String(localized: "Nothing is sent to anyone", bundle: .module)
+                : String(localized: "Turn off AI in Brev", bundle: .module)
         ))
         return entries
     }

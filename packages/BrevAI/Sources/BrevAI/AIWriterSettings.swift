@@ -163,8 +163,15 @@ public struct AIWriterDisclosure: Equatable, Sendable {
         String(localized: "Choose an AI service for this account in Settings → AI.", bundle: .module)
     }
 
-    /// What Brev says before the first text goes to an AI service: what is
-    /// sent, where it goes and where to turn it off again.
+    /// Chat context disclosed both when choosing an assistant and when turning AI back on.
+    public static var chatContext: String {
+        String(
+            localized: "The assistant can search downloaded mail and use your selection and chat history. Chat can also include calendar events and tasks from other accounts, and saved facts if memory is on.",
+            bundle: .module
+        )
+    }
+
+    /// Where a request goes and how to turn AI off again.
     /// - Parameter backend: The service the account uses. Its own label is
     ///   part of the message, so the question names the real destination.
     public static func consentMessage(for backend: (any AIBackend)?) -> String {
@@ -175,17 +182,19 @@ public struct AIWriterDisclosure: Equatable, Sendable {
         if let backend, backend.isOnDeviceZeroNetwork {
             return [
                 String(
-                    localized: "Brev writes, summarizes and answers on this device. Your mail isn't sent anywhere.",
+                    localized: "This assistant processes your requests and mail on this device.",
                     bundle: .module
                 ),
+                chatContext,
                 turnOff
             ].joined(separator: " ")
         }
         let message = [
             String(
-                localized: "When you ask for a text, a summary or an answer, Brev sends your request and the mail it is about to your AI service. Nothing is sent until you ask.",
+                localized: "When you ask for help, Brev sends your request and relevant mail or drafts to your AI service.",
                 bundle: .module
             ),
+            chatContext,
             turnOff
         ].joined(separator: " ")
         return [message, backend?.transparencyLabel].compactMap { $0 }.joined(separator: "\n\n")

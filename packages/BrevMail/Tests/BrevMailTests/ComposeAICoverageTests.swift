@@ -24,11 +24,18 @@ struct ComposeAICoverageTests {
         )
         let local = AIWriterDisclosure.consentMessage(for: ConsentAIBackend(displayName: "Apple", isOnDeviceZeroNetwork: true))
 
-        #expect(cloud.contains("Nothing is sent until you ask."))
+        #expect(cloud.contains("sends your request and relevant mail or drafts"))
         #expect(cloud.hasSuffix("Sent to: Claude Code"))
-        #expect(local.contains("Your mail isn't sent anywhere."))
+        #expect(local.contains("on this device"))
+        #expect(!local.contains("sends your request"))
         #expect(!local.contains("Apple"))
-        #expect([cloud, local].allSatisfy { $0.contains("Settings → AI") })
+        for notice in [cloud, local] {
+            #expect(notice.contains("search downloaded mail"))
+            #expect(notice.contains("selection and chat history"))
+            #expect(notice.contains("calendar events and tasks from other accounts"))
+            #expect(notice.contains("if memory is on"))
+            #expect(notice.contains("Settings → AI"))
+        }
     }
 
     @Test("manual smoke checklist covers v1 AI writer QA")

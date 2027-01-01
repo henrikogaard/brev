@@ -13,6 +13,7 @@
 import BrevBackend
 import BrevCalendar
 @testable import BrevSettings
+import Foundation
 import Testing
 
 @Suite("AccountsSectionPresentation")
@@ -51,7 +52,8 @@ struct AccountsSectionPresentationTests {
     @Test("removing an account says what leaves the device and that the server keeps its mail")
     func removalMessageWithoutLinkedSources() {
         #expect(AccountsSectionPresentation.removalMessage(.init())
-            == "Brev removes this account and its mail from this device. Nothing is deleted from the server.")
+            ==
+            "Brev removes this account. Text from attachments can remain in search. To clear it first, go to Storage. Nothing is deleted from the server.")
     }
 
     @Test("it names the calendars and contacts that go with the account, in plain words")
@@ -64,8 +66,11 @@ struct AccountsSectionPresentationTests {
 
         let message = AccountsSectionPresentation.removalMessage(.init(linkedSources: sources))
 
+        #expect(message.contains("Text from attachments can remain in search."))
         #expect(message.contains("Nothing is deleted from the server"))
-        #expect(message.contains("also has Calendar and Contacts"))
+        // Foundation localises the conjunction using the system locale.
+        let list = ["Calendar", "Contacts"].formatted(.list(type: .and))
+        #expect(message.contains("also has \(list)."))
         #expect(!message.contains("Google"))
         #expect(!message.contains("synced"))
     }

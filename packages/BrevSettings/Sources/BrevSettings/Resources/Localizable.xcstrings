@@ -1869,13 +1869,13 @@
         }
       }
     },
-    "An app may send the mail it reads to its own AI provider. Turn on only the accounts you are willing to share." : {
+    "Apps can read downloaded mail and indexed attachment excerpts from enabled accounts without asking each time. They may send what they read to their AI provider." : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En app kan sende e-posten den leser til sin egen AI-leverandør. Slå bare på kontoene du vil dele."
+            "value" : "Apper kan lese nedlastet e-post og utdrag fra indekserte vedlegg på kontoene du velger, uten å spørre hver gang. De kan sende det de leser, til AI-leverandøren sin."
           }
         }
       }
@@ -2642,36 +2642,36 @@
         }
       }
     },
-    "Brev removes this account and its mail from this device. Nothing is deleted from the server." : {
+    "Brev removes this account. Text from attachments can remain in search. To clear it first, go to Storage. Nothing is deleted from the server." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev removes this account and its mail from this device. Nothing is deleted from the server."
+            "value" : "Brev removes this account. Text from attachments can remain in search. To clear it first, go to Storage. Nothing is deleted from the server."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev fjerner denne kontoen og e-posten fra denne enheten. Ingenting slettes fra serveren."
+            "value" : "Brev fjerner denne kontoen. Tekst fra vedlegg kan fortsatt ligge i søket. Gå til Lagring for å fjerne teksten først. Ingenting slettes fra serveren."
           }
         }
       }
     },
-    "Brev removes this account and its mail from this device. Nothing is deleted from the server. The account also has %@. A copy you keep on this device stays readable but is no longer updated." : {
+    "Brev removes this account. Text from attachments can remain in search. To clear it first, go to Storage. Nothing is deleted from the server. The account also has %@. A copy you keep on this device stays readable but is no longer updated." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev removes this account and its mail from this device. Nothing is deleted from the server. The account also has %@. A copy you keep on this device stays readable but is no longer updated."
+            "value" : "Brev removes this account. Text from attachments can remain in search. To clear it first, go to Storage. Nothing is deleted from the server. The account also has %@. A copy you keep on this device stays readable but is no longer updated."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev fjerner denne kontoen og e-posten fra denne enheten. Ingenting slettes fra serveren. Kontoen har også %@. En kopi du beholder på denne enheten, kan fortsatt leses, men oppdateres ikke lenger."
+            "value" : "Brev fjerner denne kontoen. Tekst fra vedlegg kan fortsatt ligge i søket. Gå til Lagring for å fjerne teksten først. Ingenting slettes fra serveren. Kontoen har også %@. En kopi du beholder på denne enheten, kan fortsatt leses, men oppdateres ikke lenger."
           }
         }
       }
@@ -2710,13 +2710,13 @@
         }
       }
     },
-    "Brev sends text only when you ask it to, and only to the one you have chosen." : {
+    "Choosing an assistant or pressing “Add and Use” turns on AI. Setup may contact the provider. When you ask, the assistant gets your request and relevant mail or drafts." : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev sender bare tekst når du ber om det, og bare til den du har valgt."
+            "value" : "Du slår på AI når du velger en assistent eller trykker på «Legg til og bruk». Oppsettet kan kontakte leverandøren. Når du ber om hjelp, får assistenten forespørselen din og relevant e-post eller utkast."
           }
         }
       }
@@ -2839,13 +2839,13 @@
         }
       }
     },
-    "Brev uses what it remembers in Today, drafts and the assistant's answers." : {
+    "Brev can use saved facts in Today and share them with your assistant for answers and writing help. Turning memory off keeps the facts saved." : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev bruker det den husker i I dag, utkast og svarene fra assistenten."
+            "value" : "Brev kan bruke lagrede opplysninger i I dag og dele dem med assistenten for å svare på spørsmål og hjelpe deg å skrive. Opplysningene blir liggende når du slår av minnet."
           }
         }
       }
@@ -5213,13 +5213,13 @@
         }
       }
     },
-    "Events, free times, conflicts and tasks." : {
+    "Events, availability and tasks across sources, even when mail access is off for an account." : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hendelser, ledige tider, konflikter og oppgaver."
+            "value" : "Avtaler, ledig tid og oppgaver fra flere kilder, også fra kontoer der AI-appene ikke får lese e-post."
           }
         }
       }
@@ -8489,13 +8489,13 @@
         }
       }
     },
-    "Nothing is sent to anyone" : {
+    "Turn off AI in Brev" : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ingenting blir sendt"
+            "value" : "Slå av AI i Brev"
           }
         }
       }
@@ -8769,13 +8769,13 @@
         }
       }
     },
-    "Only apps you run yourself on this Mac, while Brev is open. Every change they want to make waits for your approval." : {
+    "This access is separate from chat in Brev. Apps on this Mac need your approval for each change." : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bare apper du selv kjører på denne Mac-en, mens Brev er åpen. Alle endringer de vil gjøre, venter på at du godkjenner."
+            "value" : "Denne tilgangen er uavhengig av chatten i Brev. Apper på denne Mac-en må ha din godkjenning for hver endring."
           }
         }
       }
@@ -8802,13 +8802,13 @@
         }
       }
     },
-    "Only meetings that belong to the conversation, and whether the time is free." : {
+    "Thread summaries can include matching meeting titles, times and conflicts." : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bare møter som hører til samtalen, og om tiden er ledig."
+            "value" : "Sammendrag av samtaler kan ta med navn og tidspunkt for relevante møter og vise om de overlapper med andre avtaler."
           }
         }
       }
@@ -9043,13 +9043,13 @@
         }
       }
     },
-    "Other apps can't see accounts that are off." : {
+    "These choices apply to mail only." : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andre apper ser ikke kontoer som er av."
+            "value" : "Disse valgene gjelder bare e-post."
           }
         }
       }
@@ -9297,19 +9297,19 @@
         }
       }
     },
-    "People in Contacts and people you have written to. Other senders can't see that you opened their mail." : {
+    "Includes contacts and people you’ve emailed. Other image rules still apply. Loading images can reveal that you opened a message." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "People in Contacts and people you have written to. Other senders can't see that you opened their mail."
+            "value" : "Includes contacts and people you’ve emailed. Other image rules still apply. Loading images can reveal that you opened a message."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Personer i Kontakter og personer du har skrevet til. Andre avsendere ser ikke at du åpnet e-posten deres."
+            "value" : "Gjelder kontakter og folk du har skrevet til. Andre bilderegler gjelder fortsatt. Å laste inn bilder kan avsløre at du har åpnet meldingen."
           }
         }
       }
@@ -9654,19 +9654,19 @@
         }
       }
     },
-    "Read the text in an attachment" : {
+    "Read excerpts from indexed attachments" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Read the text in an attachment"
+            "value" : "Read excerpts from indexed attachments"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les teksten i et vedlegg"
+            "value" : "Les utdrag fra indekserte vedlegg"
           }
         }
       }
@@ -9760,19 +9760,36 @@
         }
       }
     },
-    "Reads attachments that are already on this device. Nothing is sent anywhere." : {
+    "Indexes attachments on this Mac. Chat needs permission for each question. Other AI apps with mail access can read excerpts without asking again." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reads attachments that are already on this device. Nothing is sent anywhere."
+            "value" : "Indexes attachments on this Mac. Chat needs permission for each question. Other AI apps with mail access can read excerpts without asking again."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Leser vedlegg som allerede er på denne enheten. Ingenting sendes noe sted."
+            "value" : "Indekserer vedlegg på denne Mac-en. I chatten gir du tilgang for hvert spørsmål. Andre AI-apper med tilgang til e-post kan lese utdrag uten å spørre på nytt."
+          }
+        }
+      }
+    },
+    "Indexes attachments on this device. In chat, allow excerpts one question at a time." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indexes attachments on this device. In chat, allow excerpts one question at a time."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indekserer vedlegg på denne enheten. I chatten gir du tilgang til utdrag for ett spørsmål om gangen."
           }
         }
       }
@@ -12530,17 +12547,6 @@
         }
       }
     },
-    "Summaries see only meetings that belong to the conversation, and whether the time is free. Your writing style is up to three short excerpts of your earlier mail to the same recipients, with private details removed." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sammendrag ser bare møter som hører til samtalen, og om tiden er ledig. Skrivestilen din er inntil tre korte utdrag av tidligere e-post til de samme mottakerne, uten private opplysninger."
-          }
-        }
-      }
-    },
     "Switch between sets of mailboxes" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -13680,13 +13686,13 @@
         }
       }
     },
-    "Up to three short excerpts of your earlier mail to the same recipients, with private details removed." : {
+    "Style matching uses saved preferences and up to three excerpts from mail to the same recipients or others at the same domain. Brev filters sign-in codes it detects. Private details may remain." : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Inntil tre korte utdrag av tidligere e-post til de samme mottakerne, uten private opplysninger."
+            "value" : "For å tilpasse stilen bruker AI lagrede preferanser og opptil tre utdrag fra e-post til de samme mottakerne eller andre på samme domene. Brev fjerner innloggingskoder som oppdages. Private opplysninger kan bli med."
           }
         }
       }
@@ -14184,13 +14190,13 @@
         }
       }
     },
-    "What you have asked Brev to remember. Other apps can't change it." : {
+    "Other apps can read saved facts while memory is on. They can't change them." : {
       "extractionState" : "manual",
       "localizations" : {
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Det du har bedt Brev huske. Andre apper kan ikke endre det."
+            "value" : "Andre apper kan lese lagrede opplysninger når minnet er på. De kan ikke endre dem."
           }
         }
       }
@@ -14329,19 +14335,19 @@
         }
       }
     },
-    "Without asking. Sign-in codes are left out." : {
+    "Includes indexed attachment excerpts. Brev filters detected sign-in codes and links." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Without asking. Sign-in codes are left out."
+            "value" : "Includes indexed attachment excerpts. Brev filters detected sign-in codes and links."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uten å spørre. Innloggingskoder utelates."
+            "value" : "Omfatter utdrag fra indekserte vedlegg. Brev fjerner innloggingskoder og innloggingslenker den finner."
           }
         }
       }
@@ -14453,6 +14459,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Du sa nei"
+          }
+        }
+      }
+    },
+    "Linked calendars, contacts and tasks stay on this device as read-only copies." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linked calendars, contacts and tasks stay on this device as read-only copies."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilknyttede kalendere, kontakter og oppgaver blir liggende på denne enheten som skrivebeskyttede kopier."
           }
         }
       }
@@ -17045,19 +17068,19 @@
         }
       }
     },
-    "People in Contacts and people you have written to count as people you know. Other senders can't see that you opened their mail. Logos come from the domain the message came from. Gravatar gets the address in scrambled form." : {
+    "Images can reveal when you open mail. Rules for all mail, individual senders or domains still apply. Logos contact the sender’s domain. Gravatar receives a hash of the sender’s address." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "People in Contacts and people you have written to count as people you know. Other senders can't see that you opened their mail. Logos come from the domain the message came from. Gravatar gets the address in scrambled form."
+            "value" : "Images can reveal when you open mail. Rules for all mail, individual senders or domains still apply. Logos contact the sender’s domain. Gravatar receives a hash of the sender’s address."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Folk i Kontakter og folk du har skrevet til, regnes som folk du kjenner. Andre avsendere kan ikke se at du har åpnet e-posten deres. Logoer kommer fra domenet meldingen kom fra. Gravatar får adressen i forvrengt form."
+            "value" : "Bilder kan vise når du åpner e-post. Regler for all e-post, bestemte avsendere eller domener gjelder fortsatt. Logoer hentes fra avsenderens domene. Gravatar får en hashverdi av avsenderadressen."
           }
         }
       }

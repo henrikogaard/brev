@@ -67,7 +67,7 @@ enum AccountsSectionPresentation {
         guard !consequences.linkedSources.isEmpty else {
             return message(
                 String(
-                    localized: "Brev removes this account and its mail from this device. Nothing is deleted from the server.",
+                    localized: "Brev removes this account. Text from attachments can remain in search. To clear it first, go to Storage. Nothing is deleted from the server.",
                     bundle: .module
                 ),
                 consequences
@@ -76,19 +76,23 @@ enum AccountsSectionPresentation {
         let names = consequences.linkedSources.map(\.kind.serviceTitle).formatted(.list(type: .and))
         return message(
             String(
-                localized: "Brev removes this account and its mail from this device. Nothing is deleted from the server. The account also has \(names). A copy you keep on this device stays readable but is no longer updated.",
+                localized: "Brev removes this account. Text from attachments can remain in search. To clear it first, go to Storage. Nothing is deleted from the server. The account also has \(names). A copy you keep on this device stays readable but is no longer updated.",
                 bundle: .module
             ),
             consequences
         )
     }
 
-    /// Sign-out dialog copy. Signing out deletes the same local data as removing the account.
+    /// Sign-out keeps the readable caches of linked sources.
     static func signOutMessage(_ consequences: AccountLeavingConsequences) -> String {
-        message(
-            String(localized: "You will need to sign in again to read this account's mail in Brev.", bundle: .module),
-            consequences
-        )
+        var notice = String(localized: "You will need to sign in again to read this account's mail in Brev.", bundle: .module)
+        if !consequences.linkedSources.isEmpty {
+            notice += " " + String(
+                localized: "Linked calendars, contacts and tasks stay on this device as read-only copies.",
+                bundle: .module
+            )
+        }
+        return message(notice, consequences)
     }
 
     /// Both dialogs revoke Brev's access at Google for a Google account, and Google then ends it for every

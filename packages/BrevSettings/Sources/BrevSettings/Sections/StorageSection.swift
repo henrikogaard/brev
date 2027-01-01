@@ -82,8 +82,15 @@ struct StorageSection: View {
         localized: "Older mail stays on the server and opens when you need it.", bundle: .module
     )
     static let attachmentTitle = String(localized: "Search inside attachments", bundle: .module)
-    static let attachmentNote = String(
-        localized: "Reads attachments that are already on this device. Nothing is sent anywhere.", bundle: .module
+    static let attachmentNote = settingsText(
+        mac: String(
+            localized: "Indexes attachments on this Mac. Chat needs permission for each question. Other AI apps with mail access can read excerpts without asking again.",
+            bundle: .module
+        ),
+        phone: String(
+            localized: "Indexes attachments on this device. In chat, allow excerpts one question at a time.",
+            bundle: .module
+        )
     )
 
     private var mailGroup: some View {
