@@ -387,9 +387,9 @@ struct AttachmentReadingToggle: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .accessibilityLabel(String(localized: "Read attachments for the next question", bundle: .module))
+        .accessibilityLabel(String(localized: "Read indexed attachment excerpts for the next question", bundle: .module))
         .accessibilityAddTraits(isIncluded ? [.isToggle, .isSelected] : .isToggle)
-        .help(String(localized: "Read attachments for the next question", bundle: .module))
+        .help(String(localized: "Read indexed attachment excerpts for the next question", bundle: .module))
     }
 }
 

@@ -90,13 +90,13 @@ struct AgentAccessSection: View {
 
     private var access: some View {
         SettingsGroup(subtitle: String(
-            localized: "An app may send the mail it reads to its own AI provider. Turn on only the accounts you are willing to share.",
+            localized: "Apps can read downloaded mail and indexed attachment excerpts from enabled accounts without asking each time. They may send what they read to their AI provider.",
             bundle: .module
         )) {
             SettingsToggleRow(
                 title: String(localized: "Let other AI apps read mail", bundle: .module),
                 subtitle: String(
-                    localized: "Only apps you run yourself on this Mac, while Brev is open. Every change they want to make waits for your approval.",
+                    localized: "This access is separate from chat in Brev. Apps on this Mac need your approval for each change.",
                     bundle: .module
                 ),
                 isOn: $settings.isEnabled
@@ -107,7 +107,7 @@ struct AgentAccessSection: View {
     private var accountGroup: some View {
         SettingsGroup(
             title: String(localized: "Accounts", bundle: .module),
-            subtitle: String(localized: "Other apps can't see accounts that are off.", bundle: .module)
+            subtitle: String(localized: "These choices apply to mail only.", bundle: .module)
         ) {
             if accounts.isEmpty {
                 SettingsEmptyRow(String(localized: "No accounts yet.", bundle: .module))
@@ -130,13 +130,16 @@ struct AgentAccessSection: View {
         SettingsGroup(title: String(localized: "May also see", bundle: .module)) {
             SettingsToggleRow(
                 title: String(localized: "Calendar and tasks", bundle: .module),
-                subtitle: String(localized: "Events, free times, conflicts and tasks.", bundle: .module),
+                subtitle: String(
+                    localized: "Events, availability and tasks across sources, even when mail access is off for an account.",
+                    bundle: .module
+                ),
                 isOn: $settings.allowCalendarAndTasksRead
             )
             SettingsToggleRow(
                 title: String(localized: "Memory", bundle: .module),
                 subtitle: String(
-                    localized: "What you have asked Brev to remember. Other apps can't change it.", bundle: .module
+                    localized: "Other apps can read saved facts while memory is on. They can't change them.", bundle: .module
                 ),
                 isOn: $settings.allowAgentMemoryRead
             )
@@ -191,7 +194,10 @@ struct AgentAccessSection: View {
         return SettingsGroup(title: String(localized: "What other apps can do", bundle: .module)) {
             SettingsRowLabel(
                 title: String(localized: "Search and read downloaded mail", bundle: .module),
-                subtitle: String(localized: "Without asking. Sign-in codes are left out.", bundle: .module)
+                subtitle: String(
+                    localized: "Includes indexed attachment excerpts. Brev filters detected sign-in codes and links.",
+                    bundle: .module
+                )
             )
             SettingsRowLabel(
                 title: String(localized: "Archive messages, move them and save drafts", bundle: .module),

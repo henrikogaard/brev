@@ -34,7 +34,10 @@ struct AIMemorySection: View {
     }
 
     private var useNote: String {
-        String(localized: "Brev uses what it remembers in Today, drafts and the assistant's answers.", bundle: .module)
+        String(
+            localized: "Brev can use saved facts in Today and share them with your assistant for answers and writing help. Turning memory off keeps the facts saved.",
+            bundle: .module
+        )
     }
 
     var body: some View {

@@ -129,19 +129,36 @@
         }
       }
     },
-    "Brev writes, summarizes and answers on this device. Your mail isn't sent anywhere." : {
+    "This assistant processes your requests and mail on this device." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev writes, summarizes and answers on this device. Your mail isn't sent anywhere."
+            "value" : "This assistant processes your requests and mail on this device."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brev skriver, oppsummerer og svarer på denne enheten. E-posten din blir ikke sendt noe sted."
+            "value" : "Denne assistenten behandler forespørslene og e-posten din på denne enheten."
+          }
+        }
+      }
+    },
+    "The assistant can search downloaded mail and use your selection and chat history. Chat can also include calendar events and tasks from other accounts, and saved facts if memory is on." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The assistant can search downloaded mail and use your selection and chat history. Chat can also include calendar events and tasks from other accounts, and saved facts if memory is on."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten kan søke i nedlastet e-post og bruke det du har valgt og tidligere meldinger i chatten. Kalenderavtaler og oppgaver fra andre kontoer kan også bli med, og lagrede opplysninger når minnet er på."
           }
         }
       }
@@ -843,19 +860,19 @@
         }
       }
     },
-    "When you ask for a text, a summary or an answer, Brev sends your request and the mail it is about to your AI service. Nothing is sent until you ask." : {
+    "When you ask for help, Brev sends your request and relevant mail or drafts to your AI service." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "When you ask for a text, a summary or an answer, Brev sends your request and the mail it is about to your AI service. Nothing is sent until you ask."
+            "value" : "When you ask for help, Brev sends your request and relevant mail or drafts to your AI service."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Når du ber om en tekst, et sammendrag eller et svar, sender Brev det du ber om og e-posten det gjelder, til AI-tjenesten din. Ingenting blir sendt før du ber om det."
+            "value" : "Når du ber om hjelp, sender Brev forespørselen din og relevant e-post eller utkast til AI-tjenesten din."
           }
         }
       }

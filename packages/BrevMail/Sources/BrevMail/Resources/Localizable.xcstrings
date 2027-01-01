@@ -15623,17 +15623,6 @@
         }
       }
     },
-    "Questions send matching local message summaries to your configured AI provider." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Spørsmål sender treffende lokale meldingssammendrag til din konfigurerte AI-leverandør."
-          }
-        }
-      }
-    },
     "Quit Brev" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -15673,19 +15662,19 @@
         }
       }
     },
-    "Read attachments for the next question" : {
+    "Read indexed attachment excerpts for the next question" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Read attachments for the next question"
+            "value" : "Read indexed attachment excerpts for the next question"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les vedlegg til neste spørsmål"
+            "value" : "Les utdrag fra indekserte vedlegg til neste spørsmål"
           }
         }
       }
