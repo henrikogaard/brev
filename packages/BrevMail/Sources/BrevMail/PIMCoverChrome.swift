@@ -392,10 +392,14 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
             #endif
                 .brevMailPaneColumnWidth(layout.widths(in: width - (showsSidebar ? sidebarWidth.ideal : 0)))
         } detail: {
-            detail()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(BrevSplitViewColumnTransparencyFixer())
-                .anchorPreference(key: ReaderEdgeKey.self, value: .bounds) { $0 }
+            VStack(spacing: 0) {
+                if selection.wrappedValue != nil { backButton }
+                detail()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+            .background(BrevSplitViewColumnTransparencyFixer())
+            .anchorPreference(key: ReaderEdgeKey.self, value: .bounds) { $0 }
         }
         // As in Mail: the system's own rule turns white in the main window.
         .overlayPreferenceValue(ReaderEdgeKey.self) { edge in
@@ -430,6 +434,20 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
         }
     }
     #endif
+
+    /// Returns to what the pane showed before something was selected: the week, the chosen day,
+    /// the tasks by due date or the birthdays. iPad has Close here. Escape does the same, but
+    /// clears a search first.
+    private var backButton: some View {
+        BrevButton("Back", systemImage: "chevron.left", style: .tertiary, size: .compact, bundle: .module) {
+            selection.wrappedValue = nil
+        }
+        .keyboardShortcut(searchText.isEmpty ? .cancelAction : nil)
+        .frame(maxWidth: PIMDetailLayout.width, alignment: .leading)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, BrevSpacing.xl)
+        .padding(.top, BrevSpacing.sm)
+    }
 
     /// Command-F goes to the search field, as in other Mac apps.
     private var findShortcut: some View {
