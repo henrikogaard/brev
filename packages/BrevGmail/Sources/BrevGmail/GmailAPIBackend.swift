@@ -3823,10 +3823,37 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     public func move(messageIDs: [String], to folder: Folder) async throws {
-        do { try await performMove(messageIDs: messageIDs, to: folder) }
-        catch {
+        var before: [String: GmailMessage] = [:]
+        for chunk in messageIDs.chunked(maxCount: 1000) {
+            try? await before.merge(cachedMessages(ids: chunk)) { $1 }
+        }
+        do {
+            try await performMove(messageIDs: messageIDs, to: folder)
+            announceMove(of: messageIDs, from: before, to: folder)
+        } catch {
+            if let partial = error as? PartialMutationError {
+                announceMove(of: partial.completedMessageIDs, from: before, to: folder)
+            }
             guard await enqueueIfRetryable(.move(folderID: folder.id), messageIDs: messageIDs, error: error) else { throw error }
         }
+    }
+
+    /// Tells open lists and the sidebar which folders the messages left. `moveWithUndo` needs no such event, because
+    /// the list that calls it has already removed the rows.
+    private func announceMove(of messageIDs: [String], from before: [String: GmailMessage], to folder: Folder) {
+        let change = Self.moveLabelChanges(to: folder)
+        let leavesAllMail = change.add.contains { $0 == "TRASH" || $0 == "SPAM" }
+        var left: [String: [String]] = [:]
+        for id in messageIDs {
+            guard let labels = before[id]?.labelIDs else { continue }
+            for folderID in labels.filter(change.remove.contains) + (leavesAllMail ? ["ALL_MAIL"] : []) {
+                left[folderID, default: []].append(id)
+            }
+        }
+        for (folderID, ids) in left.sorted(by: { $0.key < $1.key }) {
+            emit(.messagesRemoved(folderID: folderID, messageIDs: ids))
+        }
+        emit(.folderRefreshed(folderID: folder.id))
     }
 
     private func performMove(messageIDs: [String], to folder: Folder) async throws {

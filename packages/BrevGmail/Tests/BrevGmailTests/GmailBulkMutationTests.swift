@@ -30,6 +30,38 @@ struct GmailBulkMutationTests {
         #expect(try await box.store.message(accountID: BulkMailbox.account.id, messageID: "m0000")?.snippet == "Kept")
     }
 
+    @Test("a move tells open lists which folders the messages left", arguments: [BulkMailbox.work, BulkMailbox.trash])
+    func moveIsAnnounced(to folder: Folder) async throws {
+        let box = try await BulkMailbox(count: 3, labels: ["INBOX", "UNREAD", "STARRED"])
+        defer { box.remove() }
+        let stream = box.backend.subscribeToChanges()
+        try await box.backend.move(messageIDs: box.ids, to: folder)
+        var left: [String: [String]] = [:]
+        for await event in stream {
+            if case .messagesRemoved(let folderID, let ids) = event { left[folderID] = ids }
+            if case .folderRefreshed(folder.id) = event { break }
+        }
+        #expect(left["INBOX"] == box.ids)
+        #expect(left["ALL_MAIL"] == (folder == BulkMailbox.trash ? box.ids : nil))
+        #expect(left["STARRED"] == nil)
+    }
+
+    @Test("a move that stops halfway announces the messages that were moved")
+    func partialMoveIsAnnounced() async throws {
+        let box = try await BulkMailbox(count: 4, queues: false)
+        defer { box.remove() }
+        await box.server.set(.refuse(403), for: "trash", id: box.ids[3])
+        let stream = box.backend.subscribeToChanges()
+        await #expect(throws: PartialMutationError.self) {
+            try await box.backend.move(messageIDs: box.ids, to: BulkMailbox.trash)
+        }
+        for await event in stream {
+            guard case .messagesRemoved("INBOX", let ids) = event else { continue }
+            #expect(ids == Array(box.ids.prefix(3)))
+            break
+        }
+    }
+
     @Test("messages in Trash are taken out of it before they are moved together")
     func moveOutOfTrash() async throws {
         let box = try await BulkMailbox(count: 6, labels: ["TRASH", "STARRED"])
