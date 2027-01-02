@@ -606,6 +606,39 @@ struct MailboxToolRuntimeTests {
         #expect(outcome.warnings.contains { $0.contains("can't be undone") })
     }
 
+    @Test("A cleanup that stops halfway counts the messages that moved and says they have no Undo", arguments: [false, true])
+    func cleanupCountsPartialMove(withUndo: Bool) async throws {
+        let account = BrevAccount(id: "acct-partial", displayName: "Work", emailAddress: "me@brev.example")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let spam = Folder(id: "spam", name: "Spam", role: .spam)
+        let headers = (1 ... 3).map { index in
+            MessageHeader(
+                id: "promo-\(index)", threadID: "t-\(index)", folderID: "inbox",
+                from: Correspondent(name: "Promo", email: "offers@shady.example"), subject: "Offer", snippet: "Deal",
+                date: baseDate
+            )
+        }
+        let backend = PartialFailureCleanupBackend(
+            wrapped: MockBackend(account: account, folders: [inbox, spam], messagesByFolder: ["inbox": headers]),
+            failingMessageIDs: ["promo-3"], failBlockSender: false, movesTheRest: true
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        )
+        let plan = try await runtime.planCleanup(
+            accountID: account.id, senderEmail: "offers@shady.example", mode: .moveToSpam, alsoBlockSender: false,
+            scope: .builtInAssistant()
+        )
+        let undoQueue = withUndo ? UndoQueue() : nil
+        let outcome = try await runtime.executeCleanup(plan, undoQueue: undoQueue, scope: .builtInAssistant())
+        #expect(outcome.affectedCount == 2)
+        #expect(outcome.failedCount == 1)
+        #expect(outcome.undoDescription == nil)
+        #expect(undoQueue?.current == nil)
+        #expect(outcome.warnings.contains { $0.contains("can't be undone") } == withUndo)
+    }
+
     @Test("deletePermanently revalidates live Trash membership and rejects messages restored after planning")
     func deletePermanentlyRevalidatesLiveTrashMembership() async throws {
         let account = BrevAccount(id: "acct-trash-reval", displayName: "Work", emailAddress: "me@brev.example")
@@ -2787,17 +2820,20 @@ private final class PartialFailureCleanupBackend: MailBackend, @unchecked Sendab
     private let failingMessageIDs: Set<String>
     private let failBlockSender: Bool
     private let nilUndoMessageIDs: Set<String>
+    private let movesTheRest: Bool
 
     init(
         wrapped: MockBackend,
         failingMessageIDs: Set<String>,
         failBlockSender: Bool,
-        nilUndoMessageIDs: Set<String> = []
+        nilUndoMessageIDs: Set<String> = [],
+        movesTheRest: Bool = false
     ) {
         self.wrapped = wrapped
         self.failingMessageIDs = failingMessageIDs
         self.failBlockSender = failBlockSender
         self.nilUndoMessageIDs = nilUndoMessageIDs
+        self.movesTheRest = movesTheRest
     }
 
     var account: BrevAccount { wrapped.account }
@@ -2820,9 +2856,17 @@ private final class PartialFailureCleanupBackend: MailBackend, @unchecked Sendab
 
     func move(messageIDs: [String], to folder: Folder) async throws {
         if !failingMessageIDs.isDisjoint(with: messageIDs) {
-            throw MailBackendError.network(underlying: "Simulated folder move failure")
+            try await failMove(of: messageIDs, to: folder)
         }
         try await wrapped.move(messageIDs: messageIDs, to: folder)
+    }
+
+    private func failMove(of messageIDs: [String], to folder: Folder) async throws {
+        let failure = MailBackendError.network(underlying: "Simulated folder move failure")
+        let rest = messageIDs.filter { !failingMessageIDs.contains($0) }
+        guard movesTheRest, !rest.isEmpty else { throw failure }
+        try await wrapped.move(messageIDs: rest, to: folder)
+        throw PartialMutationError(completedMessageIDs: rest, underlying: failure)
     }
 
     func moveWithUndo(
@@ -2832,7 +2876,7 @@ private final class PartialFailureCleanupBackend: MailBackend, @unchecked Sendab
         sourceID: MailSourceID
     ) async throws -> MailMoveUndo? {
         if !failingMessageIDs.isDisjoint(with: messageIDs) {
-            throw MailBackendError.network(underlying: "Simulated folder move failure")
+            try await failMove(of: messageIDs, to: destination)
         }
         try await wrapped.move(messageIDs: messageIDs, to: destination)
         if !nilUndoMessageIDs.isDisjoint(with: messageIDs) {

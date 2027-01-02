@@ -119,6 +119,31 @@ struct MailBadgePresentationTests {
         ) == 0)
     }
 
+    @Test("All folders leaves out Spam and Trash and counts a message with several labels once")
+    func allUnreadCountsEachMessageOnce() {
+        var settings = NotificationSettings.defaults
+        settings.badgeEnabled = true
+        settings.badgePolicy = .allUnread
+        let hidden = [
+            Folder(id: "spam", name: "Spam", role: .spam, unreadCount: 40),
+            Folder(id: "trash", name: "Trash", role: .trash, unreadCount: 30)
+        ]
+        let folders = [Self.inbox(unreadCount: 2), Self.archive(unreadCount: 9)] + hidden
+        func count(_ folders: [Folder]) -> Int {
+            MailBadgePresentation.unreadCount(folders: folders, sourceSections: [], settings: settings)
+        }
+        #expect(count(folders) == 11)
+
+        // Two messages in Inbox also have the label, and a third has only the label.
+        let labels = [
+            Self.inbox(unreadCount: 2), Folder(id: "work", name: "Work", role: .custom, unreadCount: 3),
+        ] + hidden
+        #expect(count(labels + [Folder(id: "ALL_MAIL", name: "All Mail", role: .allMail, unreadCount: 3)]) == 3)
+        // Gmail's own count of Inbox can include mail that is not synced yet.
+        let server = [Self.inbox(unreadCount: 50), Folder(id: "ALL_MAIL", name: "All Mail", role: .allMail, unreadCount: 3)]
+        #expect(count(server) == 50)
+    }
+
     private static func inbox(unreadCount: Int) -> Folder {
         Folder(id: "inbox", name: "Inbox", role: .inbox, unreadCount: unreadCount)
     }

@@ -85,6 +85,14 @@ All notable changes to Brev are documented here.
 - When you move Gmail messages with Move To, they leave the list and the unread counts change at once. Before, they stayed until you opened the folder again.
 - When an account can't get mail, Brev says why and when it tries again: in the sidebar, in the message you are opening and on the account's page in Settings. A message that had to wait opens by itself.
 - Mail made for a wide window is made smaller to fit, instead of being cut off or getting scroll bars of its own. In dark themes, a sender's own black or white background no longer draws a box, table lines are no longer glaring white, and text stays readable.
+- The **All folders** badge leaves out Spam and Trash and counts each Gmail message once. Before, a message with three labels counted three times.
+- On Gmail, you can archive, move, mark and delete messages that only a search in Gmail found. A search for a date includes the whole last day, and a message you archive or move leaves every open list it was in.
+- On Microsoft 365, **Empty Trash** and **Empty Spam** empty the whole folder, search goes past the first page of results, and a message no longer opens without its attachments when the list of them failed to load.
+- When an IMAP server renumbers one folder, the other folders stay on your device, and Brev no longer mixes old and new messages in the list.
+- On JMAP accounts, a search finds older matches, and a list continues online where the saved mail ends.
+- When only some of the messages you chose could be moved or deleted, Brev counts the ones that were, in Subscriptions, Quick Sweep, the message list and the assistant. Marking a folder as read puts the unread marks back if it fails.
+- In a conversation, **Show unread only** is off again when you open the next one, and a reply that has loaded keeps its text and height. If printing or saving a PDF fails, Brev says so.
+- Reply history that you unfold in a dark theme has the same colors as the rest of the message, and a message no longer jumps in height while it opens.
 - Previews of Gmail messages show quotation marks and other signs instead of codes such as `&quot;`.
 - Large folders do less work when you use the arrow keys, mark messages as read or load older mail. Brev keeps your place as the list grows, including when a date group is collapsed.
 - Search results stay visible while you type. On iPhone, use the filters above the list to narrow a search.
@@ -206,7 +214,11 @@ All notable changes to Brev are documented here.
 - Contact edits stay in the original account and address book and keep custom fields.
 - Repeating CalDAV events with moved dates sync without a crash. An incomplete server answer no longer hides events you already have.
 - Sync All handles several accounts at once and skips reloading when nothing changed. Searching a large address book is faster.
-- An event or task that you edit while its calendar or list syncs no longer goes back to the older copy.
+- An event, contact or task that you edit while it syncs no longer goes back to the older copy. Removing a source while it syncs removes all of it.
+- If a change you make offline can't be put in the queue, Brev says so and shows the item as it was. Before, it looked saved but was never sent.
+- Moving the start of an event keeps its length. A weekly event moves its weekday along, and an end date for the repeat includes that day.
+- An event that lasts longer than the time between its repeats shows on all its days.
+- If a calendar server sends Brev to another address while it saves, Brev reports an error. Before, the change could look saved when it wasn't.
 
 ### Ask Brev and AI Writer
 
@@ -281,7 +293,10 @@ All notable changes to Brev are documented here.
 - Rendered HTML messages use a non-persistent WebKit data store (`no-referrer`, reset across reused readers) and keep unencrypted `http://` subresources blocked even when remote images are allowed (HTTPS-only remote assets).
 - Updated `PRIVACY.md`, `docs/design/privacy-and-security.md`, `docs/security-posture.md`, and added `docs/google-oauth-casa-prep.md` with Google API Services User Data Policy (Limited Use) disclosures, exact Google scopes, cryptography inventory, and ADA-CASA AL1 submission readiness documentation.
 - Mail works again after you restore a backup to a new device or reset the Keychain. Brev downloads it again and tells you which drafts and scheduled messages could not be restored.
-- The mail widget no longer shows senders and subjects from an account you signed out of or removed.
+- The mail widget no longer shows senders and subjects from an account you signed out of or removed, and it shows “Sign-in code” instead of a subject with a code in it.
+- While images from the internet are blocked, a message can't load them through addresses written to avoid detection, or make your device look up the sender's server.
+- An outside AI app can't change messages in Trash or Spam, or messages that Brev can't show you when it asks for your approval. If a mail server accepts only part of a change, the app is told.
+- Brev removes your ChatGPT sign-in from error messages that repeat it.
 - The assistant says when a delete is permanent before you confirm it.
 - Sign-in codes and links expire while a panel, notification or confirmation is open, also after your Mac wakes up. Choose per account what happens to the email after you use one.
 - A connection to a server whose certificate Brev doesn't trust fails with a clear error within 30 seconds.

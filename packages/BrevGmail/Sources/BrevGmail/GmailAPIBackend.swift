@@ -3730,8 +3730,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         do {
             try await applyLabelMutation(messageIDs: messageIDs, add: add, remove: remove)
             emit(.folderRefreshed(folderID: add[0]))
-        }
-        catch { guard await enqueueIfRetryable(.setJunk(isJunk), messageIDs: messageIDs, error: error) else { throw error } }
+        } catch { guard await enqueueIfRetryable(.setJunk(isJunk), messageIDs: messageIDs, error: error) else { throw error } }
     }
 
     /// Captures the label delta for this move so Undo preserves unrelated labels.
@@ -6045,7 +6044,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 for id in chunk {
                     guard let old = before[id]?.labelIDs, let new = updated[id]?.labelIDs else { continue }
                     // A message that loses its star stays in an open list of starred mail, so a slip can be taken back.
-                    for folderID in Self.foldersLeft(from: old, to: new) where folderID != "STARRED" || GmailLabelVisibility.isHidden(new) {
+                    for folderID in Self.foldersLeft(from: old, to: new)
+                        where folderID != "STARRED" || GmailLabelVisibility.isHidden(new) {
                         left[folderID, default: []].append(id)
                     }
                 }

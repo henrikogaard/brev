@@ -35,13 +35,17 @@ public final class NetworkReachabilityMonitor {
 
     private let monitor: NWPathMonitor
     private let queue: DispatchQueue
+    private var hasStarted = false
 
     public nonisolated init() {
         monitor = NWPathMonitor()
         queue = DispatchQueue(label: "brev.network-reachability", qos: .utility)
     }
 
+    /// Starts observing the network. Another window can call it again.
     public func start() {
+        guard !hasStarted else { return }
+        hasStarted = true
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
             Task { @MainActor in

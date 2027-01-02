@@ -243,7 +243,7 @@ struct BrevApp: App {
                 appDelegate.notificationDelegate.onOpenSettings = {
                     Task { @MainActor in openOrganizerSettings(.notifications) }
                 }
-                session.attachNetworkMonitor(networkMonitor)
+                session.startReconnectMutationReplay(monitor: networkMonitor)
                 BrevIOSAppDelegate.currentBackends = session.visibleBackends
                 if session.visibleBackends.isEmpty {
                     installUnavailableNotificationReplyHandler()
@@ -262,15 +262,6 @@ struct BrevApp: App {
                     accountRestoreErrorCount: session.accountRestoreErrors.count
                 ) {
                     showRestoreErrorAlert = true
-                }
-            }
-            .onChange(of: networkMonitor.isOnline) { wasOnline, isOnline in
-                guard isOnline, !wasOnline else { return }
-                let backends = session.visibleBackends
-                Task {
-                    for backend in backends {
-                        await backend.replayOfflineMutations()
-                    }
                 }
             }
             .onChange(of: session.visibleBackends.map(\.account.id)) { _, _ in

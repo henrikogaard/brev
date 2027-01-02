@@ -261,6 +261,8 @@ enum SubscriptionsActions {
                 receipts.append(receipt)
             } catch {
                 allSucceeded = false
+                // Some of them moved without an Undo receipt.
+                if error is PartialMutationError { receipts.append(nil) }
             }
         }
 
