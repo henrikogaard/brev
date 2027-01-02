@@ -73,6 +73,24 @@ struct JMAPCachedReadTests {
         #expect(second.headers.map(\.id) == (1050 ..< 1060).map { "m\($0)" })
     }
 
+    @Test("going online in the middle of the list misses no message when the server has another order")
+    func offlineTokenWithAnotherOrder() async throws {
+        let server = FakeJMAPServer()
+        // The server lists by ID. The cache has the last 60 of its 120 messages.
+        for index in 0 ..< 120 {
+            await server.seed(id: "m\(940 + index)".count == 4 ? "m0\(940 + index)" : "m\(940 + index)", in: ["mb-inbox"])
+        }
+        let backend = try await server.makeBackend(store: Self.store(rows: 60))
+        var page = try await backend.messages(in: FakeJMAPServer.inbox, pageToken: nil)
+        var ids = page.headers.map(\.id)
+        try await backend.connect()
+        while let token = page.nextPageToken {
+            page = try await backend.messages(in: FakeJMAPServer.inbox, pageToken: token)
+            ids += page.headers.map(\.id)
+        }
+        #expect(Set(ids).count == 120)
+    }
+
     @Test("a store without an offset query pages the same way")
     func defaultOffsetQuery() async throws {
         let store = try await Self.store(rows: 9)

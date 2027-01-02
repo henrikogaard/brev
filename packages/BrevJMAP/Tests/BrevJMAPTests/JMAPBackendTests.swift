@@ -1967,7 +1967,15 @@ struct JMAPBackendTests {
 
     @Test("server search paginates beyond 50 matches and returns every matching header")
     func serverSearchPaginatesBeyondFiftyMatches() async throws {
-        let totalMatches = 120
+        try await expectSearch(totalMatches: 120, results: 120, pages: 3)
+    }
+
+    @Test("server search stops at a thousand matches")
+    func serverSearchStops() async throws {
+        try await expectSearch(totalMatches: 5000, results: 1000, pages: 20)
+    }
+
+    private func expectSearch(totalMatches: Int, results expected: Int, pages: Int) async throws {
         let pageCappedSessionJSON = Data("""
         {
           "capabilities": {
@@ -2007,7 +2015,7 @@ struct JMAPBackendTests {
             let list: [JMAPJSONValue] = pageIDs.map { id in
                 .object([
                     "id": .string(id),
-                    "mailboxIds": .object(["mb-inbox": .bool(true)]),
+                    "mailboxIds": .object(["a-unknown": .bool(true), "mb-inbox": .bool(true)]),
                     "receivedAt": .string("2026-11-25T09:00:00Z"),
                     "from": .array([.object(["email": .string("match@example.org")])]),
                     "subject": .string("Match \(id)")
@@ -2049,10 +2057,11 @@ struct JMAPBackendTests {
         )
         try await backend.connect()
         let results = try await backend.search(SearchQuery(text: "Match"))
-        #expect(results.count == totalMatches)
-        #expect(await pageQueries.count == 3)
+        #expect(results.count == expected)
+        #expect(await pageQueries.count == pages)
         #expect(results.first?.id == "e-search-0")
-        #expect(results.last?.id == "e-search-119")
+        #expect(results.last?.id == "e-search-\(expected - 1)")
+        #expect(results.allSatisfy { $0.folderID == "mb-inbox" })
     }
 
     /// `Email/get` answer where every requested email is filed in Trash only.
