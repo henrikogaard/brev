@@ -87,7 +87,13 @@ public final class ContactsBrowsingModel {
     /// cache is loaded before they reveal so a cold window cannot
     /// report a miss on data it never read.
     private var didLoad = false
+    /// Counts the reads of the cache. One that began earlier can finish later, and must not
+    /// put back older items.
+    private var startedReads = 0
+    private var shownRead = 0
 
+    /// What the search reads, in the order of `contacts`.
+    @ObservationIgnored private var searchTexts: [ContactSearchText] = []
     @ObservationIgnored private var memoizedVisibleContacts: [PIMContact]?
     @ObservationIgnored private var memoizedSections: [LetterSection]?
     @ObservationIgnored private var memoizedContactsByID: [PIMContact.ID: PIMContact]?
@@ -138,7 +144,10 @@ public final class ContactsBrowsingModel {
         }
         let collections = collectionsBySource.values.joined()
         let selected = selectedCollectionID.flatMap { id in collections.first { $0.id == id } }
-        let computed = shownContacts.filter { contact in
+        let isShown = shownFilter
+        let query = ContactSearchQuery(searchText)
+        let computed = zip(contacts, searchTexts).filter { contact, text in
+            if let isShown, !isShown(contact) { return false }
             // CardDAV records bind to one collection; Google records
             // carry group memberships.
             if let collectionID = contact.collectionID {
@@ -149,11 +158,8 @@ public final class ContactsBrowsingModel {
                           contact.groupKeys.contains(selected.providerKey) else { return false }
                 }
             }
-            return ContactPresentation.matches(
-                contact,
-                query: searchText
-            )
-        }
+            return query.map(text.matches) ?? true
+        }.map(\.0)
         memoizedVisibleContacts = computed
         return computed
     }
@@ -162,11 +168,17 @@ public final class ContactsBrowsingModel {
     /// filter and the search. A record is hidden only when every group or
     /// collection it belongs to is hidden.
     var shownContacts: [PIMContact] {
+        guard let shownFilter else { return contacts }
+        return contacts.filter(shownFilter)
+    }
+
+    /// Nil when no group or address book is hidden.
+    private var shownFilter: ((PIMContact) -> Bool)? {
         let hidden = collectionsBySource.values.joined().filter { !$0.isVisible }
-        guard !hidden.isEmpty else { return contacts }
+        guard !hidden.isEmpty else { return nil }
         let hiddenIDs = Set(hidden.map(\.id))
         let hiddenKeys = Dictionary(grouping: hidden, by: \.sourceID).mapValues { Set($0.map(\.providerKey)) }
-        return contacts.filter { contact in
+        return { contact in
             if let collectionID = contact.collectionID { return !hiddenIDs.contains(collectionID) }
             guard let keys = hiddenKeys[contact.sourceID], !contact.groupKeys.isEmpty else { return true }
             return !contact.groupKeys.allSatisfy(keys.contains)
@@ -385,9 +397,12 @@ public final class ContactsBrowsingModel {
 
     private func loadContacts() async {
         guard let contactSyncService else {
+            searchTexts = []
             contacts = []
             return
         }
+        startedReads += 1
+        let read = startedReads
         var all: [PIMContact] = []
         var failedSources: [String] = []
         for sourceID in cacheSourceIDs {
@@ -402,10 +417,11 @@ public final class ContactsBrowsingModel {
                 failedSources.append(sourceName(for: sourceID))
             }
         }
-        contacts = all.sorted {
-            $0.displayName.localizedStandardCompare($1.displayName)
-                == .orderedAscending
-        }
+        let prepared = await Self.prepared(all)
+        guard read > shownRead else { return }
+        shownRead = read
+        searchTexts = prepared.searchTexts
+        contacts = prepared.contacts
         if failedSources.isEmpty {
             lastError = nil
         } else {
@@ -417,30 +433,50 @@ public final class ContactsBrowsingModel {
         }
     }
 
+    /// Runs off the main actor, since an address book can hold thousands of contacts.
+    private nonisolated static func prepared(
+        _ contacts: [PIMContact]
+    ) async -> (contacts: [PIMContact], searchTexts: [ContactSearchText]) {
+        let sorted = contacts.sorted {
+            $0.displayName.localizedStandardCompare($1.displayName)
+                == .orderedAscending
+        }
+        return (sorted, sorted.map(ContactSearchText.init))
+    }
+
     // MARK: - Sync
 
     /// User-initiated sync for one contacts source; reloads the cache
     /// afterward so the list reflects the fresh snapshot.
     public func syncNow(sourceID: PIMSource.ID) async {
-        guard sources.contains(where: { $0.id == sourceID }),
-              let contactSyncService,
-              !syncingSourceIDs.contains(sourceID)
-        else { return }
-        syncingSourceIDs.insert(sourceID)
-        defer { syncingSourceIDs.remove(sourceID) }
-        var reason: String?
-        do {
+        await sync([sourceID])
+    }
+
+    private func sync(_ requestedIDs: [PIMSource.ID]) async {
+        guard let contactSyncService else { return }
+        let sourceIDs = requestedIDs.filter { id in
+            sources.contains { $0.id == id } && !syncingSourceIDs.contains(id)
+        }
+        guard !sourceIDs.isEmpty else { return }
+        syncingSourceIDs.formUnion(sourceIDs)
+        var unfinished = Set(sourceIDs)
+        defer { syncingSourceIDs.subtract(unfinished) }
+        let reasons = await PIMSyncPass.run(sourceIDs) { [collectionService] sourceID in
             try await collectionService?.retryMissingDiscovery(for: sourceID)
-            reason = try await contactSyncService.syncNow(sourceID: sourceID).failures.first?.message
-        } catch {
-            reason = error.localizedDescription
+            return try await contactSyncService.syncNow(sourceID: sourceID).failures.first?.message
+        } finished: { sourceID in
+            // The last one stays marked until its items are shown.
+            guard unfinished.count > 1 else { return }
+            unfinished.remove(sourceID)
+            syncingSourceIDs.remove(sourceID)
         }
-        // Reloading clears `lastError`, so the reason comes after it.
+        // Reloading clears `lastError`, so the reasons come after it.
         await load()
-        if let reason, let source = sources.first(where: { $0.id == sourceID }),
-           let failure = PIMProblem.unsavedSyncFailure(of: source, reason: reason) {
-            lastError = failure
+        let failures = sourceIDs.compactMap { id -> String? in
+            guard let reason = reasons[id], let source = sources.first(where: { $0.id == id }) else { return nil }
+            return PIMProblem.unsavedSyncFailure(of: source, reason: reason)
         }
+        if !failures.isEmpty { lastError = failures.joined(separator: "\n") }
     }
 
     /// Whether any source can run a Sync Now pass right now.
@@ -449,10 +485,9 @@ public final class ContactsBrowsingModel {
     }
 
     /// Syncs every syncable source — the toolbar's single Sync action.
+    /// The cache is reloaded once, after the last source.
     public func syncAll() async {
-        for source in sources where canSyncNow(source) {
-            await syncNow(sourceID: source.id)
-        }
+        await sync(sources.filter(canSyncNow).map(\.id))
     }
 
     var cacheSourceIDs: [PIMSource.ID] {

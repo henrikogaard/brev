@@ -300,12 +300,12 @@ public protocol MicrosoftGraphAccountStore: Sendable {
         categories: [String]
     ) async throws
 
-    /// Replaces a moved message record (Exchange assigns a new message ID on folder move).
-    func moveMessageLocally(
+    /// Replaces moved message records in one step (Exchange assigns a new message ID on folder move). The new
+    /// headers are keyed by the old message IDs.
+    func moveMessagesLocally(
+        _ newHeaders: [String: MessageHeader],
         accountID: String,
-        mailboxKey: String,
-        oldMessageID: String,
-        newHeader: MessageHeader
+        mailboxKey: String
     ) async throws
 
     // MARK: Bodies, raw MIME & attachments
@@ -417,6 +417,9 @@ public protocol MicrosoftGraphAccountStore: Sendable {
         accountID: String,
         mailboxKey: String
     ) async throws -> MicrosoftGraphStagedDraft?
+
+    /// The remote and local IDs of every staged draft in one mailbox.
+    func stagedDraftIDs(accountID: String, mailboxKey: String) async throws -> Set<String>
 
     /// Lists the staged drafts of one mailbox that have no server copy, newest first. Unreadable rows are left out.
     func localOnlyDrafts(accountID: String, mailboxKey: String) async throws -> [MicrosoftGraphStagedDraft]

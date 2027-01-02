@@ -10,12 +10,13 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevDesign
 import BrevSettings
 import SwiftUI
 
 /// The clock chosen in Settings, with the calendar that grids and event ranges are written in.
 struct CalendarDisplayClock: DynamicProperty {
-    @AppStorage(CalendarClockFormat.key) private var format = CalendarClockFormat.system
+    @BrevPreference(CalendarClockFormat.key) private var format = CalendarClockFormat.system
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
 

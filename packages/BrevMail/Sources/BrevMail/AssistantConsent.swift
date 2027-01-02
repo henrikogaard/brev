@@ -91,8 +91,8 @@ extension View {
 }
 
 private struct AIConsentPrompt: ViewModifier {
-    @AppStorage(AIWriterSettings.Key.isEnabled) private var isEnabled = false
-    @AppStorage(AIWriterSettings.Key.consentGiven) private var consentGiven = false
+    @BrevPreference(AIWriterSettings.Key.isEnabled) private var isEnabled = false
+    @BrevPreference(AIWriterSettings.Key.consentGiven) private var consentGiven = false
 
     @Binding var isPresented: Bool
     let backend: (any AIBackend)?

@@ -471,6 +471,7 @@ struct BrevApp: App {
                 tasks: tasksBrowsingModel,
                 pendingLink: $pendingOrganizerLink, onOpenSettings: openOrganizerSettings
             )
+            .environment(session.backgroundIndexing)
             .environment(\.openURL, browserOpenURLAction)
             .networkMonitor(networkMonitor)
         } else if AppSessionRestorePresentationPolicy.shouldShowRestoreProgress(

@@ -90,7 +90,7 @@ private struct ThreadCardAttachmentsHost: View {
 /// Body is loaded lazily on first expansion and cached for the view's lifetime.
 /// Tapping the collapsed header toggles expansion by calling `onToggle`.
 struct ThreadMessageCard: View {
-    @AppStorage(MailboxViewPreferenceKey.listDensity) private var interfaceDensityRaw = MailboxListDensity.platformDefault
+    @BrevPreference(MailboxViewPreferenceKey.listDensity) private var interfaceDensityRaw = MailboxListDensity.platformDefault
         .rawValue
     private var calendarClock = CalendarDisplayClock()
     @Environment(\.brevTheme) private var theme
@@ -157,14 +157,14 @@ struct ThreadMessageCard: View {
     private let renderPool: ThreadConversationRenderPool
     private let webViewStoreRecycler: ThreadWebViewStoreRecycler?
 
-    @AppStorage(MailboxViewPreferenceKey.useRichRenderer) private var useRichRenderer = true
-    @AppStorage(MailboxViewPreferenceKey.allowRemoteContent) private var allowRemoteContentDefault = false
-    @AppStorage(MailboxViewPreferenceKey.allowRemoteContentForTrustedSenders)
+    @BrevPreference(MailboxViewPreferenceKey.useRichRenderer) private var useRichRenderer = true
+    @BrevPreference(MailboxViewPreferenceKey.allowRemoteContent) private var allowRemoteContentDefault = false
+    @BrevPreference(MailboxViewPreferenceKey.allowRemoteContentForTrustedSenders)
     private var allowRemoteContentForTrustedSenders = false
-    @AppStorage(MessageTrackingPixelPreference.storageKey)
+    @BrevPreference(MessageTrackingPixelPreference.storageKey)
     private var stripTrackingPixels = MessageTrackingPixelPreference.enabledByDefault
     @SectionFontFamily(.reader) private var mailboxFontFamily
-    @AppStorage(MailboxViewPreferenceKey.textSize) private var textSizeRaw = MailboxTextSize.medium.rawValue
+    @BrevPreference(MailboxViewPreferenceKey.textSize) private var textSizeRaw = MailboxTextSize.medium.rawValue
 
     private let bodyRenderer = BodyRenderer()
     private static let bodyLoadTimeoutNanoseconds: UInt64 = 15_000_000_000

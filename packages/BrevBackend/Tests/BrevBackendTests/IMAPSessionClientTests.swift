@@ -818,7 +818,7 @@ struct IMAPSessionClientTests {
         #expect(await transport.sentLines == [
             "A0001 LOGIN \"person@example.org\" \"secret\"",
             "A0002 SELECT \"INBOX\" (CONDSTORE)",
-            "A0003 UID SEARCH ALL",
+            "A0003 UID SEARCH UID 1:41",
             "A0004 UID FETCH 41 (FLAGS INTERNALDATE ENVELOPE BODY.PEEK[TEXT]<0.1024> BODY.PEEK[HEADER.FIELDS (REFERENCES)])",
         ])
         #expect(page.messages.map(\.uid) == [41])
@@ -836,10 +836,8 @@ struct IMAPSessionClientTests {
             "A0003 OK SEARCH completed",
             #"* 20 FETCH (UID 20 FLAGS () ENVELOPE ("Sat, 06 Jun 2026 12:00:00 +0000" "Newest" ((NIL NIL "ada" "example.org")) NIL NIL ((NIL NIL "person" "example.org")) NIL NIL NIL "<msg-20@example.org>"))"#,
             "A0004 OK FETCH completed",
-            "* SEARCH 10 20",
-            "A0005 OK SEARCH completed",
             #"* 10 FETCH (UID 10 FLAGS () ENVELOPE ("Fri, 05 Jun 2026 12:00:00 +0000" "Older" ((NIL NIL "ada" "example.org")) NIL NIL ((NIL NIL "person" "example.org")) NIL NIL NIL "<msg-10@example.org>"))"#,
-            "A0006 OK FETCH completed",
+            "A0005 OK FETCH completed",
         ])
         let client = IMAPSessionClient(transport: transport, reusesAuthenticatedSession: true)
 
@@ -870,8 +868,7 @@ struct IMAPSessionClientTests {
             "A0002 SELECT \"INBOX\" (CONDSTORE)",
             "A0003 UID SEARCH SUBJECT \"receipt\"",
             "A0004 UID FETCH 20 (FLAGS INTERNALDATE ENVELOPE BODY.PEEK[TEXT]<0.1024> BODY.PEEK[HEADER.FIELDS (REFERENCES)])",
-            "A0005 UID SEARCH SUBJECT \"receipt\"",
-            "A0006 UID FETCH 10 (FLAGS INTERNALDATE ENVELOPE BODY.PEEK[TEXT]<0.1024> BODY.PEEK[HEADER.FIELDS (REFERENCES)])",
+            "A0005 UID FETCH 10 (FLAGS INTERNALDATE ENVELOPE BODY.PEEK[TEXT]<0.1024> BODY.PEEK[HEADER.FIELDS (REFERENCES)])",
         ])
     }
 
@@ -1321,17 +1318,13 @@ struct IMAPSessionClientTests {
                 "* OK [CAPABILITY IMAP4rev1 CONDSTORE] IMAP4rev1 ready",
                 "A0001 OK LOGIN completed",
                 "A0002 OK [READ-WRITE] SELECT completed",
-                bodyStructure,
+                bodyStructure.dropLast() + " BODY[HEADER] {\(headers.utf8.count)}",
+                ")",
                 "A0003 OK FETCH completed",
-                "* 9 FETCH (UID 43 BODY[HEADER] {\(headers.utf8.count)}",
+                "* 9 FETCH (UID 43 BODY[1.1] {\(plain.utf8.count)}",
+                " BODY[1.2] {\(html.utf8.count)}",
                 ")",
                 "A0004 OK FETCH completed",
-                "* 9 FETCH (UID 43 BODY[1.1] {\(plain.utf8.count)}",
-                ")",
-                "A0005 OK FETCH completed",
-                "* 9 FETCH (UID 43 BODY[1.2] {\(html.utf8.count)}",
-                ")",
-                "A0006 OK FETCH completed",
             ],
             dataReads: [Data(headers.utf8), Data(plain.utf8), Data(html.utf8)]
         )
@@ -1353,10 +1346,8 @@ struct IMAPSessionClientTests {
         #expect(await transport.sentLines == [
             "A0001 LOGIN \"person@example.org\" \"secret\"",
             "A0002 SELECT \"INBOX\" (CONDSTORE)",
-            "A0003 UID FETCH 43 (BODYSTRUCTURE)",
-            "A0004 UID FETCH 43 (BODY.PEEK[HEADER])",
-            "A0005 UID FETCH 43 (BODY.PEEK[1.1])",
-            "A0006 UID FETCH 43 (BODY.PEEK[1.2])",
+            "A0003 UID FETCH 43 (BODYSTRUCTURE BODY.PEEK[HEADER])",
+            "A0004 UID FETCH 43 (BODY.PEEK[1.1] BODY.PEEK[1.2])",
         ])
     }
 
@@ -1370,14 +1361,12 @@ struct IMAPSessionClientTests {
                 "* OK [CAPABILITY IMAP4rev1 CONDSTORE] IMAP4rev1 ready",
                 "A0001 OK LOGIN completed",
                 "A0002 OK [READ-WRITE] SELECT completed",
-                bodyStructure,
-                "A0003 OK FETCH completed",
-                "* 9 FETCH (UID 44 BODY[HEADER] {\(headers.utf8.count)}",
+                bodyStructure.dropLast() + " BODY[HEADER] {\(headers.utf8.count)}",
                 ")",
-                "A0004 OK FETCH completed",
+                "A0003 OK FETCH completed",
                 "* 9 FETCH (UID 44 BODY[1] {\(html.utf8.count)}",
                 ")",
-                "A0005 OK FETCH completed",
+                "A0004 OK FETCH completed",
             ],
             dataReads: [Data(headers.utf8), Data(html.utf8)]
         )

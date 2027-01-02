@@ -16,6 +16,13 @@ import Testing
 
 @Suite("Compose HTML publication")
 struct ComposeHTMLPublicationTests {
+    @Test("a long draft waits for a pause; a short one keeps the usual delay")
+    func delayFollowsCost() {
+        #expect(ComposeHTMLPublicationPolicy.delay(afterSerializing: .milliseconds(1)) == 50_000_000)
+        #expect(ComposeHTMLPublicationPolicy.delay(afterSerializing: .milliseconds(12)) == 300_000_000)
+        #expect(ComposeHTMLPublicationPolicy.delay(afterSerializing: .seconds(2)) == 750_000_000)
+    }
+
     @Test("rapid editor updates coalesce to the newest pending snapshot")
     func rapidUpdatesCoalesceToNewestPendingSnapshot() {
         var state = ComposeDebouncedPublicationState<String>()

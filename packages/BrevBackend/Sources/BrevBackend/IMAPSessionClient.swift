@@ -18,12 +18,27 @@ public protocol IMAPSessionTransport: Sendable {
     func upgradeToTLS(server: MailServerSettings) async throws
     func readLine() async throws -> String
     func readData(maxLength: Int) async throws -> Data
+    /// Returns a line that has already arrived, or `nil` when the next one must be waited for.
+    func bufferedLine() async -> String?
+    /// Returns up to `maxLength` bytes that have already arrived, or `nil` when there are none.
+    func bufferedData(maxLength: Int) async -> Data?
     func writeLine(_ line: String) async throws
     func writeData(_ data: Data) async throws
     func disconnect() async
 }
 
 public extension IMAPSessionTransport {
+    /// Transports without a readable buffer always go through `readLine()`.
+    func bufferedLine() async -> String? {
+        nil
+    }
+
+    /// Transports without a readable buffer always go through `readData(maxLength:)`.
+    func bufferedData(maxLength: Int) async -> Data? {
+        _ = maxLength
+        return nil
+    }
+
     func upgradeToTLS(server: MailServerSettings) async throws {
         _ = server
         throw IMAPClientError.unsupportedTLSMode(.startTLS)
@@ -190,40 +205,80 @@ public struct IMAPAppendResult: Sendable, Hashable {
 }
 
 struct IMAPLineBuffer: Sendable {
+    /// Consumed bytes stay in place until at least this many can be dropped at once.
+    private static let compactionThreshold = 64 * 1024
+
     private var storage = Data()
+    /// Offset of the first byte that is not consumed yet.
+    private var readOffset = 0
+    /// Offset up to which there is no line terminator, so a long line that
+    /// arrives in many reads is searched only once.
+    private var searchOffset = 0
 
     /// Bytes buffered but not yet consumed as a line. Lets the reader bound
     /// memory when a server streams without a line terminator (MailTransportLimits).
-    var pendingByteCount: Int { storage.count }
+    var pendingByteCount: Int { storage.count - readOffset }
 
     mutating func append(_ data: Data) {
         storage.append(data)
     }
 
+    /// Returns the next complete line, or `nil` when more bytes are needed.
+    /// Bytes that are not UTF-8 are replaced, because a dropped line would look
+    /// the same as a missing one and leave the reader waiting for the server.
     mutating func takeLine() -> String? {
-        if let crlfRange = storage.firstRange(of: Data([13, 10])) {
-            let line = Data(storage[..<crlfRange.lowerBound])
-            storage.removeSubrange(..<crlfRange.upperBound)
-            return String(data: line, encoding: .utf8)
-        }
-
-        guard let lineFeedIndex = storage.firstIndex(of: 10) else {
+        guard let terminator = nextTerminator() else {
+            searchOffset = storage.count
             return nil
         }
-        var line = Data(storage[..<lineFeedIndex])
-        if line.last == 13 {
-            line.removeLast()
+        let line = storage.withUnsafeBytes { bytes in
+            String(decoding: bytes[readOffset ..< terminator.lowerBound], as: UTF8.self)
         }
-        storage.removeSubrange(...lineFeedIndex)
-        return String(data: line, encoding: .utf8)
+        consume(through: terminator.upperBound)
+        return line
     }
 
     mutating func takeData(maxLength: Int) -> Data? {
-        guard maxLength > 0, !storage.isEmpty else { return nil }
-        let count = min(maxLength, storage.count)
-        let data = Data(storage.prefix(count))
-        storage.removeSubrange(..<storage.index(storage.startIndex, offsetBy: count))
+        guard maxLength > 0, pendingByteCount > 0 else { return nil }
+        let end = readOffset + min(maxLength, pendingByteCount)
+        let data = storage.withUnsafeBytes { Data($0[readOffset ..< end]) }
+        consume(through: end)
         return data
+    }
+
+    /// The first CRLF, or the first bare LF when no CRLF has arrived.
+    private func nextTerminator() -> Range<Int>? {
+        storage.withUnsafeBytes { bytes -> Range<Int>? in
+            guard let base = bytes.baseAddress else { return nil }
+            var bareLineFeed: Int?
+            var cursor = max(readOffset, searchOffset)
+            while cursor < bytes.count,
+                  let match = memchr(base + cursor, 10, bytes.count - cursor) {
+                let index = UnsafeRawPointer(match) - base
+                if index > readOffset, bytes[index - 1] == 13 {
+                    return index - 1 ..< index + 1
+                }
+                bareLineFeed = bareLineFeed ?? index
+                cursor = index + 1
+            }
+            return bareLineFeed.map { $0 ..< $0 + 1 }
+        }
+    }
+
+    private mutating func consume(through offset: Int) {
+        readOffset = offset
+        if readOffset == storage.count {
+            if storage.count > Self.compactionThreshold {
+                storage = Data()
+            } else {
+                storage.removeAll(keepingCapacity: true)
+            }
+            readOffset = 0
+        } else if readOffset >= Self.compactionThreshold, readOffset >= storage.count / 2 {
+            storage.removeSubrange(storage.startIndex ..< storage.startIndex + readOffset)
+            readOffset = 0
+        }
+        searchOffset = readOffset
     }
 }
 
@@ -1557,6 +1612,17 @@ enum IMAPSessionOperationScheduling {
     }
 }
 
+/// One element of a SEARCH command. `.atom` is a verbatim keyword or
+/// token (`ALL`, `SEEN`, `TEXT`, `OR`, `SINCE 01-Jan-2024`, …);
+/// `.astring` is a user-supplied value that is quoted when ASCII and
+/// sent as an RFC 3501 synchronizing literal when it carries non-ASCII
+/// octets (so accented/non-Latin terms search correctly — see
+/// `IMAPSessionClient.executeSearch`).
+enum IMAPSearchToken: Hashable, Sendable {
+    case atom(String)
+    case astring(String)
+}
+
 public actor IMAPSessionClient {
     private static let messageListingPreviewByteLimit = 1024
     /// Search pages stay bounded so attachment filtering never turns one IMAP
@@ -1586,6 +1652,13 @@ public actor IMAPSessionClient {
         let mailbox: IMAPSelectedMailbox
     }
 
+    /// The mailbox account that the saved UID lists belong to. The password or
+    /// token is left out, because a refreshed token opens the same mailbox.
+    private struct UIDSnapshotOwner: Equatable, Sendable {
+        let configuration: IMAPAccountConfiguration
+        let incomingUsername: String
+    }
+
     private let transport: any IMAPSessionTransport
     private let responseTimeoutNanoseconds: UInt64?
     /// Maximum lifetime of one IDLE command. Servers commonly require the
@@ -1595,6 +1668,12 @@ public actor IMAPSessionClient {
     private let reusesAuthenticatedSession: Bool
     private var authenticatedSessionIdentity: AuthenticatedSessionIdentity?
     private var selectedMailboxState: SelectedMailboxState?
+    /// UID lists of the folder and search traversals in progress. They outlive
+    /// a reconnect, since UIDs stay valid for as long as UIDVALIDITY does.
+    private var uidSnapshots = IMAPUIDSnapshotCache()
+    private var uidSnapshotOwner: UIDSnapshotOwner?
+    /// Set when the server answered `BAD` to a FETCH of several body sections.
+    private var rejectsCombinedFetch = false
     /// Lease for the active IDLE stream; stale cancellation must not tear down
     /// a newer stream using the same transport.
     private var idleSessionGeneration = 0
@@ -1625,6 +1704,7 @@ public actor IMAPSessionClient {
     public func disconnect() async {
         await acquireSessionOperation(.foreground)
         defer { releaseSessionOperation() }
+        uidSnapshots.removeAll()
         await resetAuthenticatedSession()
     }
 
@@ -1712,6 +1792,14 @@ public actor IMAPSessionClient {
         } else if reusesAuthenticatedSession {
             selectedMailboxState = nil
             sessionTagCounter = 1
+        }
+        let snapshotOwner = UIDSnapshotOwner(
+            configuration: configuration,
+            incomingUsername: credential.incomingUsername
+        )
+        if uidSnapshotOwner != snapshotOwner {
+            uidSnapshots.removeAll()
+            uidSnapshotOwner = snapshotOwner
         }
         var tagCounter = 1
         try await connectAndLogin(
@@ -2040,6 +2128,7 @@ public actor IMAPSessionClient {
         ) { tagCounter in
             let selectedMailbox = try await select(folderPath: folderPath, tagCounter: &tagCounter)
             return try await searchMessagePage(
+                folderPath: folderPath,
                 criteria: [.atom("ALL")],
                 pageToken: pageToken,
                 limit: limit,
@@ -2068,6 +2157,7 @@ public actor IMAPSessionClient {
         ) { tagCounter in
             _ = try await select(folderPath: folderPath, tagCounter: &tagCounter)
             let page = try await searchMessagePage(
+                folderPath: folderPath,
                 criteria: Self.searchTokens(for: query),
                 pageToken: nil,
                 limit: limit,
@@ -2079,9 +2169,9 @@ public actor IMAPSessionClient {
     }
 
     /// Searches one bounded UID page, preserving a cursor for older matches.
-    /// The cursor is intentionally server-independent (`before:<uid>`) so the
-    /// backend can inspect each page for attachment metadata without retaining
-    /// the entire server result set in memory.
+    /// The cursor is intentionally server-independent (`before:<uid>`), so any
+    /// client can go on from it. The matching UIDs are kept between pages when
+    /// possible (`IMAPUIDSnapshotCache`), but a page never depends on them.
     public func loginAndSearchMessagePage(
         configuration: IMAPAccountConfiguration,
         credential: MailAccountCredential,
@@ -2102,6 +2192,7 @@ public actor IMAPSessionClient {
         ) { tagCounter in
             let selectedMailbox = try await select(folderPath: folderPath, tagCounter: &tagCounter)
             return try await searchMessagePage(
+                folderPath: folderPath,
                 criteria: Self.searchTokens(for: query),
                 pageToken: pageToken,
                 limit: boundedLimit,
@@ -2113,6 +2204,7 @@ public actor IMAPSessionClient {
     }
 
     private func searchMessagePage(
+        folderPath: String,
         criteria: [IMAPSearchToken],
         pageToken: String?,
         limit: Int,
@@ -2122,40 +2214,86 @@ public actor IMAPSessionClient {
         tagCounter: inout Int
     ) async throws -> IMAPMessageListingPage {
         try Task.checkCancellation()
-        let searchResponses = try await executeSearch(
-            tokens: criteria,
-            tag: nextTag(&tagCounter)
-        )
-        let searchableUIDs = try Self.pageUIDs(
-            from: Self.messageUIDs(from: searchResponses),
-            before: pageToken
-        )
-        let uids = Array(searchableUIDs.suffix(limit))
+        let boundary = try pageToken.map(Self.pageBoundary(from:))
+        let snapshotKey = uidValidity.map {
+            IMAPUIDSnapshotCache.Key(folderPath: folderPath, uidValidity: $0, criteria: criteria)
+        }
         let supportsGmailLabels = serverCapabilities.supportsGmailExtensions
-        guard !uids.isEmpty else {
+        if let snapshotKey {
+            uidSnapshots.removeOtherGenerations(than: snapshotKey)
+            if boundary == nil { uidSnapshots.remove(snapshotKey) }
+        }
+
+        while true {
+            let saved = snapshotKey.flatMap { key in
+                boundary.flatMap { uidSnapshots.page(for: key, before: $0, limit: limit) }
+            }
+            let page: IMAPUIDSnapshotCache.Page
+            if let saved {
+                page = saved
+            } else {
+                page = try await searchUIDPage(
+                    criteria: criteria,
+                    before: boundary,
+                    limit: limit,
+                    snapshotKey: snapshotKey,
+                    tagCounter: &tagCounter
+                )
+            }
+            guard let oldestUID = page.uids.first else {
+                return IMAPMessageListingPage(
+                    messages: [],
+                    highestModSeq: highestModSeq,
+                    supportsGmailLabels: supportsGmailLabels
+                )
+            }
+
+            try Task.checkCancellation()
+            let messages = try await fetchMessageListings(
+                uids: page.uids,
+                includeSnippet: includeSnippet,
+                tagCounter: &tagCounter
+            )
+            if messages.isEmpty, saved != nil, let snapshotKey {
+                // Everything on this page is gone from the server since the
+                // UIDs were listed. Ask again rather than show an empty page.
+                uidSnapshots.remove(snapshotKey)
+                continue
+            }
+            // Counted from the UIDs that were asked for, so messages deleted in
+            // the meantime neither end the traversal early nor repeat a page.
             return IMAPMessageListingPage(
-                messages: [],
+                messages: messages,
+                uidValidity: uidValidity,
                 highestModSeq: highestModSeq,
+                nextPageToken: page.hasOlder ? Self.pageToken(before: oldestUID) : nil,
                 supportsGmailLabels: supportsGmailLabels
             )
         }
+    }
 
-        try Task.checkCancellation()
-        let messages = try await fetchMessageListings(
-            uids: uids,
-            includeSnippet: includeSnippet,
-            tagCounter: &tagCounter
-        )
-        let nextPageToken = searchableUIDs.count > uids.count
-            ? Self.pageToken(before: uids.min() ?? 0)
-            : nil
-        return IMAPMessageListingPage(
-            messages: messages,
-            uidValidity: uidValidity,
-            highestModSeq: highestModSeq,
-            nextPageToken: nextPageToken,
-            supportsGmailLabels: supportsGmailLabels
-        )
+    /// Asks the server for the matching UIDs below `boundary` (all of them
+    /// without one) and saves the list for the pages that follow.
+    private func searchUIDPage(
+        criteria: [IMAPSearchToken],
+        before boundary: Int?,
+        limit: Int,
+        snapshotKey: IMAPUIDSnapshotCache.Key?,
+        tagCounter: inout Int
+    ) async throws -> IMAPUIDSnapshotCache.Page {
+        var tokens = criteria
+        if let boundary {
+            guard boundary > 1 else { return IMAPUIDSnapshotCache.Page(uids: [], hasOlder: false) }
+            tokens = [.atom("UID 1:\(boundary - 1)")] + criteria.filter { $0 != .atom("ALL") }
+        }
+        let responses = try await executeSearch(tokens: tokens, tag: nextTag(&tagCounter))
+        var uids = Self.messageUIDs(from: responses).sorted()
+        if let boundary { uids.removeAll { $0 >= boundary } }
+        let page = IMAPUIDSnapshotCache.Page(uids: Array(uids.suffix(limit)), hasOlder: uids.count > limit)
+        if page.hasOlder, let snapshotKey {
+            uidSnapshots.store(uids, below: boundary, for: snapshotKey)
+        }
+        return page
     }
 
     /// Searches one folder for messages that cite any of the given reply
@@ -2187,6 +2325,7 @@ public actor IMAPSessionClient {
         ) { tagCounter in
             let selectedMailbox = try await select(folderPath: folderPath, tagCounter: &tagCounter)
             return try await searchMessagePage(
+                folderPath: folderPath,
                 criteria: criteria,
                 pageToken: pageToken,
                 limit: boundedLimit,
@@ -2316,26 +2455,46 @@ public actor IMAPSessionClient {
         uid: Int,
         tagCounter: inout Int
     ) async throws -> MessageBody {
-        let structureTag = nextTag(&tagCounter)
-        let structureResponses = try await execute(
-            tag: structureTag,
-            commandName: "UID FETCH BODYSTRUCTURE",
-            command: "UID FETCH \(uid) (BODYSTRUCTURE)"
+        let combined = try await fetchMessageItems(
+            sections: ["HEADER"],
+            includingStructure: true,
+            uid: uid,
+            tagCounter: &tagCounter
         )
+        var structureResponses = combined.responses
+        if !structureResponses.contains(where: { $0.range(of: "BODYSTRUCTURE", options: .caseInsensitive) != nil }) {
+            structureResponses = try await execute(
+                tag: nextTag(&tagCounter),
+                commandName: "UID FETCH BODYSTRUCTURE",
+                command: "UID FETCH \(uid) (BODYSTRUCTURE)"
+            )
+        }
         guard let plan = IMAPBodyStructurePlan.parse(fetchResponses: structureResponses, uid: uid) else {
             throw IMAPClientError.malformedResponse(structureResponses.joined(separator: "\n"))
         }
 
-        let headerData = try await fetchMessagePartData(
-            uid: uid,
-            section: "HEADER",
-            tagCounter: &tagCounter
-        )
+        let headerData: Data
+        if let data = combined.sections["HEADER"] {
+            headerData = data
+        } else {
+            headerData = try await fetchMessagePartData(uid: uid, section: "HEADER", tagCounter: &tagCounter)
+        }
+        let textParts = [plan.plainTextPart, plan.htmlPart, plan.readReceiptPart].compactMap(\.self)
+        // One part gains nothing from the combined form, and has the same fallback.
+        let partData = textParts.count > 1
+            ? try await fetchMessageItems(
+                sections: textParts.map(\.section),
+                includingStructure: false,
+                uid: uid,
+                tagCounter: &tagCounter
+            ).sections
+            : [:]
         let parser = IMAPMessageBodyParser()
         let plainBody: MessageBody?
         if let part = plan.plainTextPart {
             plainBody = try await fetchAndDecodeStructuredPart(
                 part,
+                fetched: partData,
                 uid: uid,
                 parser: parser,
                 tagCounter: &tagCounter
@@ -2347,6 +2506,7 @@ public actor IMAPSessionClient {
         if let part = plan.htmlPart {
             htmlBody = try await fetchAndDecodeStructuredPart(
                 part,
+                fetched: partData,
                 uid: uid,
                 parser: parser,
                 tagCounter: &tagCounter
@@ -2358,6 +2518,7 @@ public actor IMAPSessionClient {
         if let part = plan.readReceiptPart {
             receiptBody = try await fetchAndDecodeStructuredPart(
                 part,
+                fetched: partData,
                 uid: uid,
                 parser: parser,
                 tagCounter: &tagCounter
@@ -2393,16 +2554,76 @@ public actor IMAPSessionClient {
 
     private func fetchAndDecodeStructuredPart(
         _ part: IMAPBodyStructurePart,
+        fetched: [String: Data],
         uid: Int,
         parser: IMAPMessageBodyParser,
         tagCounter: inout Int
     ) async throws -> MessageBody {
+        if let data = fetched[part.section] {
+            return parser.decodedStructuredPart(data, part: part)
+        }
         let data = try await fetchMessagePartData(
             uid: uid,
             section: part.section,
             tagCounter: &tagCounter
         )
         return parser.decodedStructuredPart(data, part: part)
+    }
+
+    /// What one FETCH returned for a message. `responses` has the text of the
+    /// responses without section contents.
+    private struct FetchedMessageItems {
+        var responses: [String] = []
+        var sections: [String: Data] = [:]
+    }
+
+    /// Fetches several items of one message in a single round trip. Contents are
+    /// matched to the `BODY[<section>]` label the server gave them, since it may
+    /// answer in any order, in several responses and with other updates between.
+    /// Anything the server left out is missing from the result, and so is
+    /// everything when it refuses the command. The caller then asks separately.
+    private func fetchMessageItems(
+        sections: [String],
+        includingStructure: Bool,
+        uid: Int,
+        tagCounter: inout Int
+    ) async throws -> FetchedMessageItems {
+        var fetched = FetchedMessageItems()
+        guard !rejectsCombinedFetch else { return fetched }
+        let items = (includingStructure ? ["BODYSTRUCTURE"] : []) + sections.map { "BODY.PEEK[\($0)]" }
+        let tag = nextTag(&tagCounter)
+        try await transport.writeLine("\(tag) UID FETCH \(uid) (\(items.joined(separator: " ")))")
+        while true {
+            let line = try await readLine(commandName: "UID FETCH")
+            if line.hasPrefix("\(tag) ") {
+                do {
+                    try Self.validateTaggedResponse(line, tag: tag, commandName: "UID FETCH")
+                } catch IMAPClientError.commandFailed {
+                    // NO can be about this one message. BAD means the server
+                    // does not take the combined form at all.
+                    rejectsCombinedFetch = line.split(separator: " ").dropFirst().first?.uppercased() == "BAD"
+                    return FetchedMessageItems()
+                }
+                return fetched
+            }
+            var contents: [String: Data] = [:]
+            let response = try await readResponseLineResolvingLiterals(line, commandName: "UID FETCH") { prefix, data in
+                guard let label = Self.trailingSectionLabel(in: prefix) else {
+                    return prefix + Self.responseLiteralToken(String(decoding: data, as: UTF8.self))
+                }
+                contents[label.section] = data
+                return String(prefix[..<label.start])
+            }
+            let responseUIDs = Self.fetchUIDValues(in: response)
+            guard response.hasPrefix("* "),
+                  response.range(of: " FETCH ", options: .caseInsensitive) != nil,
+                  !responseUIDs.isEmpty,
+                  responseUIDs.allSatisfy({ $0 == uid })
+            else { continue }
+            contents.merge(Self.inlineSections(in: response)) { literal, _ in literal }
+            fetched.responses.append(response)
+            fetched.sections.merge(contents) { first, _ in first }
+        }
     }
 
     private func fetchMessagePartData(
@@ -2432,6 +2653,57 @@ public actor IMAPSessionClient {
             )
             return literal
         }
+    }
+
+    /// The `BODY[<section>]` label right before a literal, if the literal has one.
+    private static func trailingSectionLabel(in prefix: String) -> (section: String, start: String.Index)? {
+        // `~` marks a binary literal, and `<0>` the start of a partial section.
+        guard let range = prefix.range(
+            of: #"BODY(\.PEEK)?\[[^\]"]*\](<\d+>)?\s*~?$"#,
+            options: [.regularExpression, .caseInsensitive]
+        ), isFetchAttributeBoundary(before: range.lowerBound, in: prefix) else { return nil }
+        return sectionName(in: prefix[range]).map { ($0, range.lowerBound) }
+    }
+
+    private static func sectionName(in label: Substring) -> String? {
+        guard let open = label.firstIndex(of: "["), let close = label.firstIndex(of: "]") else { return nil }
+        return label[label.index(after: open) ..< close].uppercased()
+    }
+
+    /// Sections sent as `NIL` or as a quoted string instead of a literal.
+    private static func inlineSections(in response: String) -> [String: Data] {
+        let label = #"BODY(\.PEEK)?\["#
+        guard response.range(of: label, options: [.regularExpression, .caseInsensitive]) != nil else { return [:] }
+        var sections: [String: Data] = [:]
+        var isInsideQuotedString = false
+        var index = response.startIndex
+        while index < response.endIndex {
+            let character = response[index]
+            if isInsideQuotedString, character == "\\" {
+                response.formIndex(after: &index)
+                guard index < response.endIndex else { break }
+            } else if character == "\"" {
+                isInsideQuotedString.toggle()
+            } else if !isInsideQuotedString,
+                      character == "B" || character == "b",
+                      isFetchAttributeBoundary(before: index, in: response),
+                      let range = response[index...].range(
+                          of: label + #"[^\]"]*\](<\d+>)?\s+"#,
+                          options: [.regularExpression, .caseInsensitive, .anchored]
+                      ),
+                      let section = sectionName(in: response[range]) {
+                var parser = IMAPSExpressionParser(String(response[range.upperBound...]))
+                switch parser.parseValue() {
+                case .nilValue: sections[section] = Data()
+                case .string(let value): sections[section] = Data(value.utf8)
+                default: break
+                }
+                index = range.upperBound
+                continue
+            }
+            response.formIndex(after: &index)
+        }
+        return sections
     }
 
     private func readLiteralData(
@@ -3007,7 +3279,9 @@ public actor IMAPSessionClient {
             let line = try await readResponseLineResolvingLiterals(
                 readLine(commandName: commandName),
                 commandName: commandName
-            )
+            ) { prefix, data in
+                prefix + Self.responseLiteralToken(String(decoding: data, as: UTF8.self))
+            }
             guard line.hasPrefix("\(tag) ") else {
                 if commandName == "CAPABILITY" || commandName == "LOGIN" {
                     noteServerCapabilities(fromResponseLine: line)
@@ -3034,9 +3308,13 @@ public actor IMAPSessionClient {
         }
     }
 
+    /// Reads the literals that `line` announces and the text after them.
+    /// `replacing` gets the text before a literal and its bytes, and returns
+    /// what stands for both in the result.
     private func readResponseLineResolvingLiterals(
         _ line: String,
-        commandName: String
+        commandName: String,
+        replacing: (_ prefix: String, _ literal: Data) -> String
     ) async throws -> String {
         // Resolve chained literals iteratively (not recursively) and bound the
         // total: each literal is individually capped by `trailingLiteral`, but a
@@ -3065,9 +3343,8 @@ public actor IMAPSessionClient {
                 byteCount: literal.byteCount,
                 commandName: commandName
             )
-            let literalString = String(decoding: literalData, as: UTF8.self)
-            let suffix = try await readLine(commandName: commandName)
-            current = "\(prefix)\(Self.responseLiteralToken(literalString))\(suffix)"
+            let resolved = replacing(prefix, literalData)
+            current = try await resolved + readLine(commandName: commandName)
         }
         return current
     }
@@ -3077,7 +3354,12 @@ public actor IMAPSessionClient {
         timeoutNanoseconds: UInt64? = nil,
         teardownGeneration: Int? = nil
     ) async throws -> String {
-        try await withResponseTimeout(
+        // A line in memory cannot stall, so it needs no timer. The timer starts
+        // as soon as a response has to wait for the server.
+        if let line = await transport.bufferedLine() {
+            return line
+        }
+        return try await withResponseTimeout(
             commandName: commandName,
             timeoutNanoseconds: timeoutNanoseconds,
             teardownGeneration: teardownGeneration
@@ -3090,7 +3372,10 @@ public actor IMAPSessionClient {
         maxLength: Int,
         commandName: String
     ) async throws -> Data {
-        try await withResponseTimeout(commandName: commandName) {
+        if let data = await transport.bufferedData(maxLength: maxLength) {
+            return data
+        }
+        return try await withResponseTimeout(commandName: commandName) {
             try await self.transport.readData(maxLength: maxLength)
         }
     }
@@ -3666,37 +3951,18 @@ public actor IMAPSessionClient {
         return (openBrace ..< line.endIndex, byteCount)
     }
 
-    private static func pageUIDs(
-        from uids: [Int],
-        before pageToken: String?
-    ) throws -> [Int] {
-        let sortedUIDs = uids.sorted()
-        guard let pageToken else { return sortedUIDs }
-        guard let boundary = pageBoundary(from: pageToken) else {
-            throw IMAPClientError.malformedResponse("Invalid IMAP page token: \(pageToken)")
-        }
-        return sortedUIDs.filter { $0 < boundary }
-    }
-
     /// The page token for messages with a UID below `uid`.
     static func pageToken(before uid: Int) -> String {
         "before:\(uid)"
     }
 
-    private static func pageBoundary(from pageToken: String) -> Int? {
-        guard pageToken.hasPrefix("before:") else { return nil }
-        return Int(pageToken.dropFirst("before:".count))
-    }
-
-    /// One element of a SEARCH command. `.atom` is a verbatim keyword or
-    /// token (`ALL`, `SEEN`, `TEXT`, `OR`, `SINCE 01-Jan-2024`, …);
-    /// `.astring` is a user-supplied value that is quoted when ASCII and
-    /// sent as an RFC 3501 synchronizing literal when it carries non-ASCII
-    /// octets (so accented/non-Latin terms search correctly — see
-    /// `executeSearch`).
-    private enum IMAPSearchToken: Equatable {
-        case atom(String)
-        case astring(String)
+    private static func pageBoundary(from pageToken: String) throws -> Int {
+        guard pageToken.hasPrefix("before:"),
+              let boundary = Int(pageToken.dropFirst("before:".count))
+        else {
+            throw IMAPClientError.malformedResponse("Invalid IMAP page token: \(pageToken)")
+        }
+        return boundary
     }
 
     private static func searchTokens(for query: SearchQuery) throws -> [IMAPSearchToken] {
@@ -4532,10 +4798,14 @@ struct IMAPSExpressionParser {
 public enum SnippetBase64RunDecoder {
     private static let minimumCombinedLength = 64
 
+    private static let minimumFirstTokenLength = 16
+    private static let runRegex = try? NSRegularExpression(
+        pattern: #"[A-Za-z0-9+/]{16,}={0,2}(?:\s+[A-Za-z0-9+/]{8,}={0,2})*"#
+    )
+
     /// Replaces every qualifying base64 run in `text` with its decoded text.
     public static func decodingBase64Runs(in text: String) -> String {
-        let pattern = #"[A-Za-z0-9+/]{16,}={0,2}(?:\s+[A-Za-z0-9+/]{8,}={0,2})*"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        guard mayHoldRun(text), let regex = runRegex else { return text }
         let nsText = text as NSString
         var result = ""
         var cursor = 0
@@ -4547,6 +4817,24 @@ public enum SnippetBase64RunDecoder {
         }
         result += nsText.substring(from: cursor)
         return result
+    }
+
+    /// Whether `text` is long enough and has a token that can start a run.
+    /// Ordinary prose has none, and is spared the regular expression.
+    private static func mayHoldRun(_ text: String) -> Bool {
+        guard text.utf8.count >= minimumCombinedLength else { return false }
+        var tokenLength = 0
+        for byte in text.utf8 {
+            switch byte {
+            case UInt8(ascii: "A") ... UInt8(ascii: "Z"), UInt8(ascii: "a") ... UInt8(ascii: "z"),
+                 UInt8(ascii: "0") ... UInt8(ascii: "9"), UInt8(ascii: "+"), UInt8(ascii: "/"):
+                tokenLength += 1
+                if tokenLength == minimumFirstTokenLength { return true }
+            default:
+                tokenLength = 0
+            }
+        }
+        return false
     }
 
     private static func decodedRun(_ run: String) -> String? {

@@ -13,6 +13,7 @@
 #if os(macOS)
 import AppKit
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevThemes
 import Foundation
@@ -143,7 +144,7 @@ extension HTMLBodyDocumentTests {
                 .replacingOccurrences(of: "HOST", with: server.base.replacingOccurrences(of: "http://", with: ""))
         )
         let host = NSHostingView(rootView: MessageDetailView(backend: MockBackend(), header: header, preloadedBody: body)
-            .defaultAppStorage(defaults)
+            .brevPreferenceStore(defaults)
             .allowLoopbackHTTPInTestReader()
             .frame(width: 700, height: 600))
         host.frame = CGRect(x: 0, y: 0, width: 700, height: 600)

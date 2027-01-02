@@ -541,6 +541,9 @@ public struct ComposeView: View {
     /// Bridges the mounted platform editor so save/send can publish the latest
     /// coalesced HTML snapshot before building a draft.
     @State private var htmlPublicationFlushBox = ComposeHTMLPublicationFlushBox()
+    #if os(macOS)
+    @State private var macToolbarSendAction = ComposeToolbarActionBox()
+    #endif
     @State private var linkSheetInput: ComposeLinkSheetInput?
     /// Bridges the iOS formatting toolbar to the active UITextView coordinator.
     @State private var iosRichTextTargetBox = ComposeIOSRichTextTargetBox()
@@ -554,19 +557,20 @@ public struct ComposeView: View {
     @State private var showsFormattingBar = false
     #endif
 
-    @AppStorage(ComposeBodyAppearance.storageKey) private var bodyAppearanceRaw = ComposeBodyAppearance.system.rawValue
-    @AppStorage("compose.messageFormat") private var composeMessageFormatRaw = "automatic"
-    @AppStorage(ComposeTextCheckingPolicy.storageKey) private var textCheckingEnabled = ComposeTextCheckingPolicy.defaultIsEnabled
+    @BrevPreference(ComposeBodyAppearance.storageKey) private var bodyAppearanceRaw = ComposeBodyAppearance.system.rawValue
+    @BrevPreference("compose.messageFormat") private var composeMessageFormatRaw = "automatic"
+    @BrevPreference(ComposeTextCheckingPolicy.storageKey) private var textCheckingEnabled = ComposeTextCheckingPolicy
+        .defaultIsEnabled
     // Compose follows the reader's font (ADR-0086).
     @SectionFontFamily(.reader) private var composeFontFamily
-    @AppStorage(MailboxViewPreferenceKey.listDensity) private var interfaceDensityRaw = MailboxListDensity.platformDefault
+    @BrevPreference(MailboxViewPreferenceKey.listDensity) private var interfaceDensityRaw = MailboxListDensity.platformDefault
         .rawValue
-    @AppStorage(MailboxViewPreferenceKey.textSize) private var mailboxTextSizeRaw = MailboxTextSize.medium.rawValue
-    @AppStorage(MessageTrackingPixelPreference.storageKey)
+    @BrevPreference(MailboxViewPreferenceKey.textSize) private var mailboxTextSizeRaw = MailboxTextSize.medium.rawValue
+    @BrevPreference(MessageTrackingPixelPreference.storageKey)
     private var stripTrackingPixels = MessageTrackingPixelPreference.enabledByDefault
-    @AppStorage(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
-    @AppStorage(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
-    @AppStorage(AIWriterSettings.Key.isDraftingEnabled) private var aiDraftingEnabled = AIWriterSettings.defaults
+    @BrevPreference(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
+    @BrevPreference(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
+    @BrevPreference(AIWriterSettings.Key.isDraftingEnabled) private var aiDraftingEnabled = AIWriterSettings.defaults
         .isDraftingEnabled
 
     public init(
@@ -916,12 +920,17 @@ public struct ComposeView: View {
                         ComposeWindowTitleBridge(title: windowTitle)
                         ComposeNativeToolbarContentBridge(
                             items: [
-                                MacComposeToolbarItemIdentifier.send: AnyView(sendButton),
+                                MacComposeToolbarItemIdentifier.send: AnyView(
+                                    sendButton { [macToolbarSendAction] in macToolbarSendAction.perform() }
+                                ),
                                 MacComposeToolbarItemIdentifier.scheduleSend: AnyView(macToolbarScheduleSendButton),
                                 MacComposeToolbarItemIdentifier.format: AnyView(macWindowFormatToggleButton),
                                 MacComposeToolbarItemIdentifier.attachment: AnyView(macAttachmentTools),
                                 MacComposeToolbarItemIdentifier.more: AnyView(moreMenu)
                             ],
+                            revisions: macToolbarRevisions,
+                            pressSend: performSendButtonAction,
+                            sendActionBox: macToolbarSendAction,
                             theme: theme,
                             sendAction: isSendButtonDisabled ? nil : performSendButtonAction,
                             windowCloseAction: { handleMacCloseRequest($0) }
@@ -2422,10 +2431,33 @@ public struct ComposeView: View {
         )
     }
 
+    #if os(macOS)
+    /// What each window toolbar button shows. Typing redraws the compose view on every key, and a
+    /// button whose value here is unchanged keeps its hosted view. The More menu has no value because
+    /// its sheets read too much of the draft to list, so it is always replaced.
+    private var macToolbarRevisions: [NSToolbarItem.Identifier: AnyHashable] {
+        let format: [Bool] = [
+            composeBodyFormat == .richTextHTML, isInteractionBlocked, showsHTMLPreview, showsFormattingBar, reduceMotion,
+        ]
+        return [
+            MacComposeToolbarItemIdentifier.send: [
+                isSendButtonDisabled, pendingUndoSendTask != nil, isSending, scheduledSendDate != nil, reduceTransparency,
+            ],
+            MacComposeToolbarItemIdentifier.scheduleSend: [scheduledSendDate != nil, canPresentScheduleSend],
+            MacComposeToolbarItemIdentifier.format: format,
+            MacComposeToolbarItemIdentifier.attachment: [composeBodyFormat == .richTextHTML, isInteractionBlocked],
+        ]
+    }
+    #endif
+
     var sendButton: some View {
+        sendButton(action: performSendButtonAction)
+    }
+
+    private func sendButton(action: @escaping () -> Void) -> some View {
         let isDisabled = isSendButtonDisabled
         let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
-        return Button(action: performSendButtonAction) {
+        return Button(action: action) {
             #if os(macOS)
             // The toolbar draws the filled capsule behind it with Liquid Glass.
             Label(String(localized: "Send", bundle: .module), systemImage: "paperplane.fill")
@@ -2493,7 +2525,7 @@ public struct ComposeView: View {
                     pendingUndoSendTask != nil
                         ? String(localized: "Cancel Send", bundle: .module)
                         : sendButtonLabel,
-                    action: performSendButtonAction
+                    action: action
                 )
             }
             .help(
@@ -4872,6 +4904,8 @@ public struct ComposeView: View {
             await autosave.value
             guard isSending else { return }
         }
+        // The last words may still be waiting to become HTML.
+        htmlPublicationFlushBox.performFlush()
         let request = startComposeOperation(kind: .send)
         errorMessage = nil
         defer { finishComposeOperation(request) }
@@ -4942,6 +4976,8 @@ public struct ComposeView: View {
             isUpgradePending: isQuotedBodyUpgradePending
         ) else { return }
         guard canStartComposeOperation(kind: .saveDraft, isLastChance: isClosing) else { return }
+        // The last words may still be waiting to become HTML.
+        htmlPublicationFlushBox.performFlush()
         let request = startComposeOperation(kind: .saveDraft)
         isSavingDraft = true
         errorMessage = nil
@@ -6562,25 +6598,42 @@ private struct ComposeWindowTitleBridge: NSViewRepresentable {
     }
 
     func updateNSView(_ view: ComposeWindowTitleView, context: Context) {
+        guard view.title != title else { return }
         view.title = title
         view.window?.title = title
     }
 }
 
+/// The action a kept toolbar button runs, so it always acts on the latest draft and account.
+@MainActor
+final class ComposeToolbarActionBox {
+    var action: (() -> Void)?
+
+    func perform() {
+        action?()
+    }
+}
+
 private struct ComposeNativeToolbarContentBridge: NSViewRepresentable {
     let items: [NSToolbarItem.Identifier: AnyView]
+    let revisions: [NSToolbarItem.Identifier: AnyHashable]
+    let pressSend: () -> Void
+    let sendActionBox: ComposeToolbarActionBox
     let theme: BrevTheme
     let sendAction: (() -> Void)?
     let windowCloseAction: (ComposeMacCloseReason) -> Bool
 
     func makeNSView(context _: Context) -> ComposeNativeToolbarContentView {
-        let view = ComposeNativeToolbarContentView(items: items, theme: theme, sendAction: sendAction)
+        sendActionBox.action = pressSend
+        let view = ComposeNativeToolbarContentView(items: items, revisions: revisions, theme: theme, sendAction: sendAction)
         view.windowCloseAction = windowCloseAction
         return view
     }
 
     func updateNSView(_ view: ComposeNativeToolbarContentView, context: Context) {
+        sendActionBox.action = pressSend
         view.items = items
+        view.revisions = revisions
         view.theme = theme
         view.sendAction = sendAction
         view.windowCloseAction = windowCloseAction
@@ -6687,6 +6740,8 @@ final class MacDockedComposeTeardownView: NSView {
 @MainActor
 final class ComposeNativeToolbarContentView: NSView {
     var items: [NSToolbarItem.Identifier: AnyView]
+    /// See `MacComposeToolbarDelegate.updateContentViews`.
+    var revisions: [NSToolbarItem.Identifier: AnyHashable]
     var theme: BrevTheme
     var sendAction: (() -> Void)?
     /// Runs the compose's own close when the window is asked to close and
@@ -6695,10 +6750,12 @@ final class ComposeNativeToolbarContentView: NSView {
 
     init(
         items: [NSToolbarItem.Identifier: AnyView],
+        revisions: [NSToolbarItem.Identifier: AnyHashable] = [:],
         theme: BrevTheme = .brevMonoLight,
         sendAction: (() -> Void)?
     ) {
         self.items = items
+        self.revisions = revisions
         self.theme = theme
         self.sendAction = sendAction
         super.init(frame: .zero)
@@ -6726,7 +6783,7 @@ final class ComposeNativeToolbarContentView: NSView {
               let delegate = toolbar.delegate as? MacComposeToolbarDelegate else {
             return
         }
-        delegate.updateContentViews(items, theme: theme, in: toolbar)
+        delegate.updateContentViews(items, revisions: revisions, theme: theme, in: toolbar)
         delegate.sendAction = sendAction
         delegate.windowCloseAction = windowCloseAction
     }

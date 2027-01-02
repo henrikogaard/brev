@@ -58,7 +58,7 @@ struct AppearanceSection: View {
                 }
             }
         }
-        .defaultAppStorage(settingsStore.defaults)
+        .brevPreferenceStore(settingsStore.defaults)
         .brevDesktopSizing()
         .onChange(of: colorScheme) { _, _ in
             applyResolvedTheme()

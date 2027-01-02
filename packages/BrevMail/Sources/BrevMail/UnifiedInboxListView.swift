@@ -61,6 +61,9 @@ private enum UnifiedInboxMoreLoadResult: Sendable {
 struct UnifiedInboxListView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.mailListHasUnfoldedReader) private var hasUnfoldedReader
+    #if os(macOS)
+    @Environment(BackgroundRecentIndexingCoordinator.self) private var backgroundIndexing: BackgroundRecentIndexingCoordinator?
+    #endif
     @Environment(\.undoQueue) private var undoQueue
     @Environment(\.calendar) private var calendar
     @Environment(\.locale) private var locale
@@ -164,25 +167,25 @@ struct UnifiedInboxListView: View {
     /// Progressive disclosure for unified search execution chips.
     @State private var isSearchOptionsExpanded = false
 
-    @AppStorage(MailboxViewPreferenceKey.showSenderAvatars) private var showSenderAvatars = true
-    @AppStorage(MailboxViewPreferenceKey.showAbsoluteArrivalTime) private var showAbsoluteArrivalTime = false
-    @AppStorage(MailboxViewPreferenceKey.previewLineCount) private var previewLineCountRaw = MailboxPreviewLineCount
+    @BrevPreference(MailboxViewPreferenceKey.showSenderAvatars) private var showSenderAvatars = true
+    @BrevPreference(MailboxViewPreferenceKey.showAbsoluteArrivalTime) private var showAbsoluteArrivalTime = false
+    @BrevPreference(MailboxViewPreferenceKey.previewLineCount) private var previewLineCountRaw = MailboxPreviewLineCount
         .platformDefault.rawValue
     @SectionFontFamily(.messageList) private var mailboxFontFamily
-    @AppStorage(MailboxViewPreferenceKey.textSize) private var textSizeRaw = MailboxTextSize.medium.rawValue
-    @AppStorage(MailboxViewPreferenceKey.listDensity) private var listDensityRaw = MailboxListDensity.platformDefault.rawValue
-    @AppStorage(MailboxViewPreferenceKey.sortOrder) private var sortOrderRaw = MailboxSortOrder.newestFirst.rawValue
-    @AppStorage(MailboxViewPreferenceKey.groupByDate) private var groupByDate = true
-    @AppStorage(MailboxViewPreferenceKey.showFolderStats) private var showFolderStats = false
-    @AppStorage(MailboxViewPreferenceKey.folderStatsDetail) private var folderStatsDetailRaw =
+    @BrevPreference(MailboxViewPreferenceKey.textSize) private var textSizeRaw = MailboxTextSize.medium.rawValue
+    @BrevPreference(MailboxViewPreferenceKey.listDensity) private var listDensityRaw = MailboxListDensity.platformDefault.rawValue
+    @BrevPreference(MailboxViewPreferenceKey.sortOrder) private var sortOrderRaw = MailboxSortOrder.newestFirst.rawValue
+    @BrevPreference(MailboxViewPreferenceKey.groupByDate) private var groupByDate = true
+    @BrevPreference(MailboxViewPreferenceKey.showFolderStats) private var showFolderStats = false
+    @BrevPreference(MailboxViewPreferenceKey.folderStatsDetail) private var folderStatsDetailRaw =
         MailboxFolderStatsDetail.compact.rawValue
-    @AppStorage(MailboxViewPreferenceKey.inboxClassificationMode) private var inboxClassificationModeRaw =
+    @BrevPreference(MailboxViewPreferenceKey.inboxClassificationMode) private var inboxClassificationModeRaw =
         InboxClassificationMode.off.rawValue
-    @AppStorage(MailboxViewPreferenceKey.groupByThread) private var groupByThread = true
-    @AppStorage(MailPinnedMessages.storageKey) private var pinnedMessageIDsRaw = ""
-    @AppStorage(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
-    @AppStorage(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
-    @AppStorage(AIWriterSettings.Key.proactiveOnDeviceTriageEnabled)
+    @BrevPreference(MailboxViewPreferenceKey.groupByThread) private var groupByThread = true
+    @BrevPreference(MailPinnedMessages.storageKey) private var pinnedMessageIDsRaw = ""
+    @BrevPreference(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
+    @BrevPreference(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
+    @BrevPreference(AIWriterSettings.Key.proactiveOnDeviceTriageEnabled)
     private var proactiveOnDeviceTriageEnabled = false
     @State private var triageOwnerID = "unified-inbox:\(UUID().uuidString)"
     @State private var activeInboxCategory: InboxCategory = .all
@@ -455,6 +458,9 @@ struct UnifiedInboxListView: View {
             .onAppear { newest.appear(self) }
             .onDisappear { newest.disappear() }
             .onNavigationChange(of: \.mailboxFilter, in: navigation) { _ in viewport.reset() }
+        #if os(macOS)
+            .onNavigationChange(of: \.selectedMessageID, in: navigation) { _ in prepareNextMessage() }
+        #endif
             .onChange(of: mailboxSortOrder) { viewport.reset() }
             .onChange(of: activeInboxCategory) { viewport.reset() }
             .onChange(of: localMessageWorkflowState) {
@@ -3824,6 +3830,17 @@ struct UnifiedInboxListView: View {
     }
 
     #if os(macOS)
+    /// Fetches the row that ↓ opens, for people who made recent mail searchable.
+    private func prepareNextMessage() {
+        guard let backgroundIndexing, backgroundIndexing.mayPrepareNext else { return }
+        let selection = keyboardSelection
+        let next = selection.row == nil ? nil : selection.order.adjacent(to: selection.row, forward: true)
+        backgroundIndexing.prepareNext(
+            next?.header, sourceID: next?.sourceID,
+            folders: sourceSections.first { $0.id == next?.sourceID }?.folders ?? []
+        )
+    }
+
     /// Moves selection to the next/previous row in displayed order —
     /// across sources, matching the merged timeline. The bulk set is
     /// preserved (MessageListView's contract) so Return can keep toggling
@@ -4012,15 +4029,23 @@ struct UnifiedInboxListView: View {
             guard let backend = backend(for: sourceID) else {
                 throw MailBackendError.notFound(id: sourceID.accountID)
             }
-            try await backend.setRead(isRead, for: group.messageIDs, sourceID: sourceID)
-            actions.append(MailFlagUndo.action(
-                .read,
-                originals: group.headers,
-                newValue: isRead,
-                sourceID: sourceID,
-                backend: backend,
-                description: MailFlagUndo.description(.read, value: isRead)
-            ))
+            func addUndo(_ headers: [MessageHeader]) {
+                actions.append(MailFlagUndo.action(
+                    .read,
+                    originals: headers,
+                    newValue: isRead,
+                    sourceID: sourceID,
+                    backend: backend,
+                    description: MailFlagUndo.description(.read, value: isRead)
+                ))
+            }
+            do {
+                try await backend.setRead(isRead, for: group.messageIDs, sourceID: sourceID)
+                addUndo(group.headers)
+            } catch let error as PartialMutationError {
+                addUndo(group.containing(only: error.completedMessageIDs)?.headers ?? [])
+                throw error
+            }
         } optimisticUpdate: { item in
             item.header.isRead = isRead
         }
@@ -4038,15 +4063,23 @@ struct UnifiedInboxListView: View {
             guard let backend = backend(for: sourceID) else {
                 throw MailBackendError.notFound(id: sourceID.accountID)
             }
-            try await backend.setFlagged(isFlagged, for: group.messageIDs, sourceID: sourceID)
-            actions.append(MailFlagUndo.action(
-                .flagged,
-                originals: group.headers,
-                newValue: isFlagged,
-                sourceID: sourceID,
-                backend: backend,
-                description: MailFlagUndo.description(.flagged, value: isFlagged)
-            ))
+            func addUndo(_ headers: [MessageHeader]) {
+                actions.append(MailFlagUndo.action(
+                    .flagged,
+                    originals: headers,
+                    newValue: isFlagged,
+                    sourceID: sourceID,
+                    backend: backend,
+                    description: MailFlagUndo.description(.flagged, value: isFlagged)
+                ))
+            }
+            do {
+                try await backend.setFlagged(isFlagged, for: group.messageIDs, sourceID: sourceID)
+                addUndo(group.headers)
+            } catch let error as PartialMutationError {
+                addUndo(group.containing(only: error.completedMessageIDs)?.headers ?? [])
+                throw error
+            }
         } optimisticUpdate: { item in
             item.header.isFlagged = isFlagged
         }
@@ -4593,8 +4626,12 @@ struct UnifiedInboxListView: View {
                 try await operation(group)
                 await onMutation(group.event(removing: removeFromList))
             } catch {
-                failedItemIDs.formUnion(group.items.map(\.id))
+                // The server may have accepted some of the messages. Undo only the others.
+                let completed = (error as? PartialMutationError)
+                    .flatMap { group.containing(only: $0.completedMessageIDs) }
+                failedItemIDs.formUnion(Set(group.items.map(\.id)).subtracting(completed?.items.map(\.id) ?? []))
                 firstError = firstError ?? error
+                if let completed { await onMutation(completed.event(removing: removeFromList)) }
             }
         }
         guard loadOwnership.accepts(request) else {

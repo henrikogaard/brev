@@ -256,7 +256,7 @@ public protocol PIMContactStore: Sendable {
 /// without extra wiring.
 public actor JSONPIMContactStore: PIMContactStore {
     private let localDataStore: FilePIMSourceLocalDataStore
-    private var cache: [PIMSource.ID: [PIMContact]] = [:]
+    private var cache = PIMFileRecordCache<PIMContact>()
 
     /// - Parameter localDataStore: The per-source local-data layout owner.
     public init(localDataStore: FilePIMSourceLocalDataStore) {
@@ -264,30 +264,24 @@ public actor JSONPIMContactStore: PIMContactStore {
     }
 
     public func contacts(for sourceID: PIMSource.ID) async throws -> [PIMContact] {
-        try load(for: sourceID)
+        try cache.records(at: fileURL(for: sourceID)) { data in
+            guard let records = try? JSONDecoder.pimContactStore.decode([PIMContact].self, from: data) else {
+                throw PIMContactStoreError.unreadableStore
+            }
+            return records
+        }
     }
 
     public func saveContacts(
         _ contacts: [PIMContact],
         for sourceID: PIMSource.ID
     ) async throws {
-        let url = fileURL(for: sourceID)
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        let data = try JSONEncoder.pimContactStore.encode(contacts)
-        try data.write(to: url, options: .atomic)
-        cache[sourceID] = contacts
+        try cache.write(JSONEncoder.pimContactStore.encode(contacts), of: contacts, to: fileURL(for: sourceID))
         NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
     }
 
     public func deleteContacts(for sourceID: PIMSource.ID) async throws {
-        let url = fileURL(for: sourceID)
-        if FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
-        }
-        cache[sourceID] = nil
+        try cache.remove(at: fileURL(for: sourceID))
         NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
     }
 
@@ -296,24 +290,6 @@ public actor JSONPIMContactStore: PIMContactStore {
         localDataStore
             .cacheDirectory(for: sourceID)
             .appendingPathComponent("contacts.json")
-    }
-
-    private func load(for sourceID: PIMSource.ID) throws -> [PIMContact] {
-        if let cached = cache[sourceID] { return cached }
-        let url = fileURL(for: sourceID)
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            cache[sourceID] = []
-            return []
-        }
-        let data = try Data(contentsOf: url)
-        guard let records = try? JSONDecoder.pimContactStore.decode(
-            [PIMContact].self,
-            from: data
-        ) else {
-            throw PIMContactStoreError.unreadableStore
-        }
-        cache[sourceID] = records
-        return records
     }
 }
 

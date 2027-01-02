@@ -2255,7 +2255,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 
         let groups = try Self.messageReferencesByFolder(from: messageIDs).filter { $0.folderID != folderID }
         try await prepareIndexedHeaderCaches(folderIDs: groups.map(\.folderID))
-        for group in groups {
+        try await applyByFolder(groups, of: messageIDs) { group in
             try await withAuthenticatedOAuthRetry { credential in
                 try await moveMessagesOperation(
                     self.configuration,
@@ -2394,7 +2394,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let groups = try Self.messageReferencesByFolder(from: messageIDs)
         try await prepareIndexedHeaderCaches(folderIDs: groups.map(\.folderID))
 
-        for group in groups {
+        try await applyByFolder(groups, of: messageIDs) { group in
             if let trashFolder, group.folderID != trashFolder.id {
                 guard let moveMessagesOperation else {
                     throw MailBackendError.notSupported(capabilities)
@@ -4146,7 +4146,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let snapshot = await state.syncHealthSnapshot()
         let pendingStatus = await pendingMutationCount()
         let conflictStatus = await mutationConflictStatus()
-        let indexMetrics = await localSearchIndex?.metrics(for: account)
+        let indexMetrics = await indexMetrics(during: snapshot.indexStatus)
         let cacheSizeBytes = cachedMessageCacheSizeBytesForSyncHealth()
             + Int(indexMetrics?.databaseBytes ?? 0)
         let sourceError: String?
@@ -4201,6 +4201,17 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             backgroundRefreshSnapshot: snapshot.lastBackgroundRefreshSnapshot,
             searchIndexProgress: snapshot.searchIndexProgress
         )
+    }
+
+    /// The mail window asks for sync health twice a second during an import, and each count goes through the
+    /// index of the whole mailbox. Counts up to two seconds old are good enough until the import ends, and
+    /// from then on every answer is a new one.
+    private func indexMetrics(during status: SearchIndexStatus) async -> LocalSearchIndexMetrics? {
+        guard case .rebuilding = status else { return await localSearchIndex?.metrics(for: account) }
+        if let recent = await state.importMetrics(readWithin: .seconds(2)) { return recent }
+        let metrics = await localSearchIndex?.metrics(for: account)
+        await state.recordImportMetrics(metrics)
+        return metrics
     }
 
     public func syncConflicts(for sourceID: MailSourceID) async throws -> [MutationConflict] {
@@ -4664,6 +4675,18 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     }
 
     public func apply(_ mutation: PendingMutation) async throws {
+        do {
+            try await replay(mutation)
+        } catch let partial as PartialMutationError {
+            let completed = Set(partial.completedMessageIDs)
+            throw MutationReplayError.partiallyApplied(
+                remainingMessageIDs: mutation.messageIDs.filter { !completed.contains($0) },
+                underlying: partial.underlying
+            )
+        }
+    }
+
+    private func replay(_ mutation: PendingMutation) async throws {
         try validateMutationSource(mutation.sourceID)
         switch mutation.kind {
         case .setRead(let isRead):
@@ -4882,6 +4905,25 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             } catch { return nil }
         }
         return await cachedHeaders(folderID: folderID)?.first { $0.id == messageID }
+    }
+
+    /// Returns the cached headers for `messageIDs` from one read of the local store.
+    public func cachedMessageHeaders(
+        messageIDs: [MessageHeader.ID],
+        folderID: Folder.ID
+    ) async -> [MessageHeader.ID: MessageHeader] {
+        guard !messageIDs.isEmpty else { return [:] }
+        let headers: [MessageHeader]
+        if let indexed = headerCache as? IndexedIMAPMailboxHeaderCache {
+            do {
+                try await indexed.prepare(folderID: folderID)
+                headers = try await indexed.index.imapHeaders(ids: messageIDs, folderID: folderID, account: account)
+            } catch { return [:] }
+        } else {
+            let wanted = Set(messageIDs)
+            headers = await cachedHeaders(folderID: folderID)?.filter { wanted.contains($0.id) } ?? []
+        }
+        return Dictionary(headers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Apply an offline-retention window to one folder by evicting cached
@@ -6197,14 +6239,20 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         try validateSourceID(sourceID)
     }
 
+    /// Queues what is left of `mutation`. Messages the server has already changed are not repeated.
     private func enqueueOfflineMutation(
         _ mutation: PendingMutation,
         for error: any Error
     ) async throws -> Bool {
         guard let offlineMutationQueue,
-              Self.shouldQueueOfflineMutation(for: error)
+              Self.shouldQueueOfflineMutation(for: PartialMutationError.reason(for: error))
         else {
             return false
+        }
+        var mutation = mutation
+        if let partial = error as? PartialMutationError {
+            let completed = Set(partial.completedMessageIDs)
+            mutation.messageIDs.removeAll { completed.contains($0) }
         }
         try await offlineMutationQueue.enqueue(mutation)
         return true
@@ -6762,6 +6810,25 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             .filter { !$0.isEmpty }
     }
 
+    /// Applies a bulk change one folder at a time. The server and the local store keep the folders that are
+    /// done when a later one fails, so the error then names their messages.
+    private func applyByFolder(
+        _ groups: [(folderID: Folder.ID, uids: [Int])],
+        of messageIDs: [MessageHeader.ID],
+        operation: ((folderID: Folder.ID, uids: [Int])) async throws -> Void
+    ) async throws {
+        var completed = Set<MessageHeader.ID>()
+        for group in groups {
+            do {
+                try await operation(group)
+            } catch {
+                guard !completed.isEmpty else { throw error }
+                throw PartialMutationError(completedMessageIDs: messageIDs.filter(completed.contains), underlying: error)
+            }
+            completed.formUnion(Self.messageIDs(from: group))
+        }
+    }
+
     private func setSystemFlag(
         _ flag: IMAPSystemFlag,
         isEnabled: Bool,
@@ -6773,7 +6840,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             throw MailBackendError.notSupported(capabilities)
         }
 
-        for group in try Self.messageReferencesByFolder(from: messageIDs) {
+        try await applyByFolder(Self.messageReferencesByFolder(from: messageIDs), of: messageIDs) { group in
             try await withAuthenticatedOAuthRetry { credential in
                 try await setMessageFlagOperation(
                     self.configuration,
@@ -6859,7 +6926,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             throw MailBackendError.notSupported(.labels)
         }
 
-        for group in try Self.messageReferencesByFolder(from: messageIDs) {
+        try await applyByFolder(Self.messageReferencesByFolder(from: messageIDs), of: messageIDs) { group in
             try await withAuthenticatedOAuthRetry { credential in
                 try await setMessageLabelsOperation(
                     self.configuration,

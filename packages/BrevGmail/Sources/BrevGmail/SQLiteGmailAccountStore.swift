@@ -26,10 +26,15 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     private let readLock = NSLock()
     private let database: OpaquePointer?
     private var readDatabase: OpaquePointer?
+    /// Only for label counts, which take long in a big mailbox and must not hold up lists and bodies.
+    private var countDatabase: OpaquePointer?
     private let maxStagedAttachmentBytes: Int
     private let cipher: LocalStoreCipher
-    // Accessed under the read connection lock. SQLite advances data_version on commits from other connections.
+    private let countLock = NSLock()
+    // Accessed under `countLock`. SQLite advances data_version on commits from other connections.
     private var labelCountCache: [String: (version: Int64, counts: [String: GmailLabelCount])] = [:]
+    /// How often the label rows have been counted from scratch (verification hook), also under `countLock`.
+    private var labelCountScans = 0
     private var mutationVersion: UInt64 = 0
 
     /// Opens or creates a Gmail account database and migrates an empty schema.
@@ -60,6 +65,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         }
         database = pointer
         readDatabase = nil
+        countDatabase = nil
         sqlite3_busy_timeout(pointer, 3000)
 
         do {
@@ -67,15 +73,8 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             // In WAL mode, a separate read-only connection allows search and
             // sender lookups to proceed without waiting behind sync writes.
             if databaseURL.path != ":memory:" {
-                var openedReadPointer: OpaquePointer?
-                let readFlags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
-                if sqlite3_open_v2(databaseURL.path, &openedReadPointer, readFlags, nil) == SQLITE_OK,
-                   let openedReadPointer {
-                    sqlite3_busy_timeout(openedReadPointer, 3000)
-                    readDatabase = openedReadPointer
-                } else {
-                    sqlite3_close(openedReadPointer)
-                }
+                readDatabase = Self.openForReading(databaseURL)
+                countDatabase = Self.openForReading(databaseURL)
             }
         } catch {
             // deinit closes the connections. It also runs when this initializer throws.
@@ -86,10 +85,20 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         }
     }
 
-    deinit {
-        if let readDatabase {
-            sqlite3_close(readDatabase)
+    private static func openForReading(_ databaseURL: URL) -> OpaquePointer? {
+        var pointer: OpaquePointer?
+        guard sqlite3_open_v2(databaseURL.path, &pointer, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
+            sqlite3_close(pointer)
+            return nil
         }
+        sqlite3_busy_timeout(pointer, 3000)
+        return pointer
+    }
+
+    deinit {
+        // Closing without a connection does nothing.
+        sqlite3_close(readDatabase)
+        sqlite3_close(countDatabase)
         sqlite3_close(database)
     }
 
@@ -613,55 +622,163 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         return try readMessageLabelIDs(accountID: accountID, messageID: messageID)
     }
 
-    /// Computes per-label unread and total counts directly from the SQLite label index.
+    /// Per-label unread and total counts. They are worked out from the label rows once, and then follow the changes
+    /// this store makes. A change by another store or process on the same file works them out again.
     public func labelCounts(accountID: String) async throws -> [String: GmailLabelCount] {
         try validate(accountID: accountID)
-        return try withReadConnection { connection in
-            let version: Int64?
-            if connection == readDatabase {
-                let query = try prepare("PRAGMA data_version;", on: connection)
-                defer { sqlite3_finalize(query) }
-                guard sqlite3_step(query) == SQLITE_ROW else { throw GmailAccountStoreError.databaseFailure }
-                version = sqlite3_column_int64(query, 0)
-                if let cached = labelCountCache[accountID], cached.version == version { return cached.counts }
-            } else {
-                version = nil
+        guard let countDatabase else {
+            return try withReadConnection { try countLabels(accountID: accountID, on: $0) }
+        }
+        return try countLock.withLock {
+            // One transaction, so that the version and the counts describe the same rows.
+            guard sqlite3_exec(countDatabase, "BEGIN;", nil, nil, nil) == SQLITE_OK else {
+                throw GmailAccountStoreError.databaseFailure
             }
+            defer { sqlite3_exec(countDatabase, "ROLLBACK;", nil, nil, nil) }
+            let version = try dataVersion(of: countDatabase)
+            if let cached = labelCountCache[accountID], cached.version == version { return cached.counts }
+            let counts = try countLabels(accountID: accountID, on: countDatabase)
+            labelCountCache[accountID] = (version, counts)
+            labelCountScans += 1
+            return counts
+        }
+    }
+
+    /// Returns how often `labelCounts` had to go through every label row (verification hook).
+    func labelCountScanCount() -> Int { countLock.withLock { labelCountScans } }
+
+    private func countLabels(accountID: String, on connection: OpaquePointer) throws -> [String: GmailLabelCount] {
+        let statement = try prepare("""
+        SELECT ml.label_id,
+               COUNT(*) AS total_count,
+               SUM(CASE WHEN u.message_id IS NOT NULL THEN 1 ELSE 0 END) AS unread_count
+        FROM gmail_message_labels ml
+        LEFT JOIN gmail_message_labels u
+          ON u.account_id = ml.account_id
+         AND u.message_id = ml.message_id
+         AND u.label_id = 'UNREAD'
+        WHERE ml.account_id = ?
+        GROUP BY ml.label_id
+        UNION ALL
+        SELECT 'ALL_MAIL', COUNT(*), 0 FROM gmail_messages m
+        WHERE m.account_id = ? AND NOT EXISTS (
+            SELECT 1 FROM gmail_message_labels ex
+            WHERE ex.account_id = m.account_id AND ex.message_id = m.message_id AND ex.label_id IN ('TRASH', 'SPAM')
+        ) HAVING COUNT(*) > 0;
+        """, on: connection)
+        defer { sqlite3_finalize(statement) }
+        bind(accountID, to: statement, at: 1)
+        bind(accountID, to: statement, at: 2)
+        var result: [String: GmailLabelCount] = [:]
+        var status = sqlite3_step(statement)
+        while status == SQLITE_ROW {
+            defer { status = sqlite3_step(statement) }
+            guard let labelID = string(statement, column: 0) else { continue }
+            let total = Int(sqlite3_column_int64(statement, 1))
+            let unread = Int(sqlite3_column_int64(statement, 2))
+            result[labelID] = GmailLabelCount(unread: unread, total: total)
+        }
+        guard status == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
+        return result
+    }
+
+    /// A number that changes when another connection commits, but not when `connection` itself does.
+    private func dataVersion(of connection: OpaquePointer) throws -> Int64 {
+        let statement = try prepare("PRAGMA data_version;", on: connection)
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else { throw GmailAccountStoreError.databaseFailure }
+        return sqlite3_column_int64(statement, 0)
+    }
+
+    /// The versions both connections saw before a write.
+    private struct LabelCountMark {
+        let writer: Int64
+        let counter: Int64
+    }
+
+    /// Notes which cached counts are current, before a write under `lock`. Returns `nil` when there are none, or when
+    /// counting is under way. The write never waits for that.
+    private func markLabelCounts() -> LabelCountMark? {
+        guard let database, let countDatabase, countLock.try() else { return nil }
+        defer { countLock.unlock() }
+        guard !labelCountCache.isEmpty, let writer = try? dataVersion(of: database),
+              let counter = try? dataVersion(of: countDatabase) else { return nil }
+        return LabelCountMark(writer: writer, counter: counter)
+    }
+
+    /// Carries the cached counts over the write that was just committed under `lock`, with what it changed. When this is
+    /// not called, or another connection committed in the meantime, the next read counts again.
+    private func keepLabelCounts(
+        since mark: LabelCountMark?, accountID: String, changes: [String: (unread: Int, total: Int)] = [:]
+    ) {
+        guard let mark, let database, let countDatabase, countLock.try() else { return }
+        defer { countLock.unlock() }
+        // The writer is asked first before the write and last after it, so its version covers the whole interval.
+        guard let counter = try? dataVersion(of: countDatabase),
+              let writer = try? dataVersion(of: database), writer == mark.writer else { return }
+        for (id, cached) in labelCountCache where cached.version == mark.counter {
+            var counts = cached.counts
+            for (labelID, change) in id == accountID ? changes : [:] {
+                let old = counts[labelID] ?? GmailLabelCount(unread: 0, total: 0)
+                let new = GmailLabelCount(unread: old.unread + change.unread, total: old.total + change.total)
+                counts[labelID] = new.total == 0 ? nil : new
+            }
+            labelCountCache[id] = (counter, counts)
+        }
+    }
+
+    /// Runs one write that leaves messages and their labels alone, so the label counts stay.
+    private func writeKeepingLabelCounts(accountID: String, _ body: () throws -> Void) throws {
+        try lock.withLock {
+            let mark = markLabelCounts()
+            try body()
+            keepLabelCounts(since: mark, accountID: accountID)
+        }
+    }
+
+    /// The stored labels of these messages. A message without labels has an empty set.
+    private func labelSets(accountID: String, messageIDs: [String]) throws -> [String: Set<String>] {
+        var sets: [String: Set<String>] = [:]
+        for ids in messageIDs.chunked(maxCount: Self.sqlBatchSize) {
             let statement = try prepare("""
-            SELECT ml.label_id,
-                   COUNT(*) AS total_count,
-                   SUM(CASE WHEN u.message_id IS NOT NULL THEN 1 ELSE 0 END) AS unread_count
-            FROM gmail_message_labels ml
-            LEFT JOIN gmail_message_labels u
-              ON u.account_id = ml.account_id
-             AND u.message_id = ml.message_id
-             AND u.label_id = 'UNREAD'
-            WHERE ml.account_id = ?
-            GROUP BY ml.label_id
-            UNION ALL
-            SELECT 'ALL_MAIL', COUNT(*), 0 FROM gmail_messages m
-            WHERE m.account_id = ? AND NOT EXISTS (
-                SELECT 1 FROM gmail_message_labels ex
-                WHERE ex.account_id = m.account_id AND ex.message_id = m.message_id AND ex.label_id IN ('TRASH', 'SPAM')
-            ) HAVING COUNT(*) > 0;
-            """, on: connection)
+            SELECT m.message_id, l.label_id FROM gmail_messages AS m
+            LEFT JOIN gmail_message_labels AS l ON l.account_id = m.account_id AND l.message_id = m.message_id
+            WHERE m.account_id = ? AND m.message_id IN (\(Array(repeating: "?", count: ids.count).joined(separator: ", ")));
+            """)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
-            bind(accountID, to: statement, at: 2)
-            var result: [String: GmailLabelCount] = [:]
+            for (offset, id) in ids.enumerated() {
+                bind(id, to: statement, at: Int32(offset + 2))
+            }
             var status = sqlite3_step(statement)
             while status == SQLITE_ROW {
-                defer { status = sqlite3_step(statement) }
-                guard let labelID = string(statement, column: 0) else { continue }
-                let total = Int(sqlite3_column_int64(statement, 1))
-                let unread = Int(sqlite3_column_int64(statement, 2))
-                result[labelID] = GmailLabelCount(unread: unread, total: total)
+                if let id = string(statement, column: 0) {
+                    sets[id, default: []].formUnion(string(statement, column: 1).map { [$0] } ?? [])
+                }
+                status = sqlite3_step(statement)
             }
-
             guard status == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
-            if let version { labelCountCache[accountID] = (version, result) }
-            return result
         }
+        return sets
+    }
+
+    /// How the label counts differ between two states of the same messages, or `nil` when only counting again can tell.
+    private static func labelCountChanges(
+        from old: [String: Set<String>], to new: [String: Set<String>]
+    ) -> [String: (unread: Int, total: Int)]? {
+        var changes: [String: (unread: Int, total: Int)] = [:]
+        for (sets, sign) in [(old, -1), (new, 1)] {
+            for labels in sets.values {
+                // The name of the synthetic count below. Gmail has no such label.
+                guard !labels.contains("ALL_MAIL") else { return nil }
+                for labelID in labels {
+                    changes[labelID, default: (0, 0)].total += sign
+                    if labels.contains("UNREAD") { changes[labelID, default: (0, 0)].unread += sign }
+                }
+                if labels.isDisjoint(with: ["TRASH", "SPAM"]) { changes["ALL_MAIL", default: (0, 0)].total += sign }
+            }
+        }
+        return changes
     }
 
     public func cachedBody(accountID: String, messageID: String) async throws -> MessageBody? {
@@ -692,7 +809,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         try validate(accountID: accountID)
         try validate(messageID: body.messageID)
         let data = try sealPayload(JSONEncoder().encode(body))
-        try lock.withLock {
+        try writeKeepingLabelCounts(accountID: accountID) {
             try execute("""
             INSERT INTO gmail_bodies (account_id, message_id, body_json)
             VALUES (?, ?, ?)
@@ -723,7 +840,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         try validate(accountID: accountID)
         try validate(messageID: messageID)
         let sealed = try sealText(source)
-        try lock.withLock {
+        try writeKeepingLabelCounts(accountID: accountID) {
             try execute("""
             INSERT INTO gmail_raw_sources (account_id, message_id, raw_source)
             VALUES (?, ?, ?)
@@ -752,7 +869,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         try validate(accountID: accountID)
         try validate(messageID: messageID)
         let sealed = try sealPayload(data)
-        try lock.withLock {
+        try writeKeepingLabelCounts(accountID: accountID) {
             try execute("""
             INSERT INTO gmail_raw_sources (account_id, message_id, raw_source)
             VALUES (?, ?, ?)
@@ -780,7 +897,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         try validate(messageID: attachmentID)
         let sealed = try sealPayload(data)
         let messageID = Self.attachmentMessageID(from: attachmentID)
-        try lock.withLock {
+        try writeKeepingLabelCounts(accountID: accountID) {
             try execute("""
             INSERT INTO gmail_attachments (account_id, attachment_id, message_id, data)
             VALUES (?, ?, ?, ?)
@@ -1077,11 +1194,15 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     private func applySynchronously(_ delta: GmailStoreDelta) throws -> GmailStoreVersionTransition {
         try lock.withLock {
             let versionBefore = mutationVersion
+            let changedIDs = Array(Set(delta.upsertedMessages.map(\.id)).union(delta.removedMessageIDs))
+            // A removed label or a very large delta is counted again instead.
+            let mark = delta.removedLabelIDs.isEmpty && changedIDs.count <= 1000 ? markLabelCounts() : nil
             try begin()
             do {
                 guard try accountExists(accountID: delta.accountID) else {
                     throw GmailAccountStoreError.accountMismatch
                 }
+                let labelsBefore = mark == nil ? [:] : try labelSets(accountID: delta.accountID, messageIDs: changedIDs)
                 for label in delta.upsertedLabels {
                     try validate(label: label)
                     try insertLabel(label, accountID: delta.accountID)
@@ -1121,7 +1242,11 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                     lastDeltaSyncAt: delta.lastDeltaSyncAt,
                     metadataHeadersVersion: delta.metadataHeadersVersion
                 )
+                let labelsAfter = mark == nil ? [:] : try labelSets(accountID: delta.accountID, messageIDs: changedIDs)
                 try commit()
+                if let changes = Self.labelCountChanges(from: labelsBefore, to: labelsAfter) {
+                    keepLabelCounts(since: mark, accountID: delta.accountID, changes: changes)
+                }
                 if !delta.upsertedLabels.isEmpty
                     || !delta.removedLabelIDs.isEmpty
                     || !delta.upsertedMessages.isEmpty
@@ -2124,7 +2249,7 @@ public extension SQLiteGmailAccountStore {
     func setStagedDraft(_ record: GmailStagedDraft, accountID: String) async throws {
         try validate(accountID: accountID)
         try validate(messageID: record.draft.id)
-        try lock.withLock { try setStagedDraftWithoutLock(record, accountID: accountID) }
+        try writeKeepingLabelCounts(accountID: accountID) { try setStagedDraftWithoutLock(record, accountID: accountID) }
     }
 
     /// Commits a draft with all its files in one transaction.

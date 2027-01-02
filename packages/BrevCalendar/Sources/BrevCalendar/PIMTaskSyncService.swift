@@ -326,16 +326,21 @@ public actor PIMTaskSyncService {
             result.nextCursorToken = cursor?.token
         }
 
+        // Read again: an item may have been saved here while the provider answered.
+        let current = try await taskStore.tasks(
+            for: source.id,
+            collectionID: collection.id
+        )
         var merged: [PIMTask]
         if result.isFullSnapshot {
             let kept = Set(result.keptItemKeys)
-            merged = result.tasks + cached.filter {
+            merged = result.tasks + current.filter {
                 kept.contains($0.providerItemKey)
             }
         } else {
             let upsertedKeys = Set(result.tasks.map(\.providerItemKey))
             let removedKeys = Set(result.removedItemKeys)
-            merged = cached.filter {
+            merged = current.filter {
                 !removedKeys.contains($0.providerItemKey)
                     && !upsertedKeys.contains($0.providerItemKey)
             } + result.tasks
@@ -344,12 +349,16 @@ public actor PIMTaskSyncService {
 
         // The complete generation commits before its checkpoint: a crash
         // between the two writes re-syncs conservatively rather than
-        // skipping changes (ADR-0072 sync rule 1).
-        try await taskStore.saveTasks(
-            merged,
-            for: source.id,
-            collectionID: collection.id
-        )
+        // skipping changes (ADR-0072 sync rule 1). An unchanged generation
+        // is already on disk. The first one is always written, so an empty
+        // collection has a cache too.
+        if merged != current || cursor == nil {
+            try await taskStore.saveTasks(
+                merged,
+                for: source.id,
+                collectionID: collection.id
+            )
+        }
         try await cursorStore.saveCursor(
             PIMSyncCursor(
                 collectionID: collection.id,

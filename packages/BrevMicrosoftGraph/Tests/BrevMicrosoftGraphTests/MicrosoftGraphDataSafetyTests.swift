@@ -82,7 +82,7 @@ struct MicrosoftGraphDataSafetyTests {
             try await operation()
             return nil
         } catch {
-            return error as? MailBackendError
+            return PartialMutationError.reason(for: error) as? MailBackendError
         }
     }
 
@@ -636,8 +636,9 @@ struct MicrosoftGraphDataSafetyTests {
             try await fixture.backend.delete(messageIDs: ["a", "b", "c"], sourceID: fixture.source)
         }
         #expect(error?.isNetwork == true)
-        #expect(try await Self.subjects(in: "inbox", fixture) == ["Subject b", "Subject c"])
-        #expect(try await Self.subjects(in: "trash", fixture) == ["Subject a"])
+        // The three share a batch, so only the one that failed is left.
+        #expect(try await Self.subjects(in: "inbox", fixture) == ["Subject b"])
+        #expect(try await Self.subjects(in: "trash", fixture) == ["Subject a", "Subject c"])
 
         try await fixture.backend.delete(messageIDs: ["a", "b", "c"], sourceID: fixture.source)
         #expect(try await Self.subjects(in: "inbox", fixture).isEmpty)
@@ -648,7 +649,7 @@ struct MicrosoftGraphDataSafetyTests {
         for await event in events {
             if case .messagesRemoved(folderID: "inbox", let ids) = event { removals.append(ids) }
         }
-        #expect(removals == [["a"], ["b", "c"]])
+        #expect(removals == [["a", "c"], ["b"]])
     }
 
     @Test("a permanent delete from Trash that stops halfway can be retried")
@@ -681,7 +682,7 @@ struct MicrosoftGraphDataSafetyTests {
 
         await fixture.client.failNextMove(number: 2, with: .networkFailure)
         #expect(await Self.backendError { _ = try await undo.restore() }?.isNetwork == true)
-        #expect(try await Self.subjects(in: "inbox", fixture).count == 1)
+        #expect(try await Self.subjects(in: "inbox", fixture).count == 2)
         let restored = try await undo.restore()
         #expect(Set(restored.keys) == ["a", "b", "c"])
         #expect(try await Self.subjects(in: "inbox", fixture) == ["Subject a", "Subject b", "Subject c"])

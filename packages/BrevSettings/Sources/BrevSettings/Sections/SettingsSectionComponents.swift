@@ -211,7 +211,7 @@ struct SettingsFootnote: View {
 /// The rounded surface of a group. Each view inside it is a row: rows get one
 /// height and inset and a hairline between them.
 struct SettingsCard<Content: View>: View {
-    @AppStorage(MailboxViewPreferenceKey.listDensity) private var densityRaw = MailboxListDensity.platformDefault.rawValue
+    @BrevPreference(MailboxViewPreferenceKey.listDensity) private var densityRaw = MailboxListDensity.platformDefault.rawValue
     @ViewBuilder let content: Content
 
     private var density: MailboxListDensity { MailboxListDensity(rawValue: densityRaw) ?? .comfortable }
@@ -1286,7 +1286,7 @@ extension View {
 
 #if os(macOS)
 private struct SettingsRowFill: ViewModifier {
-    @AppStorage(MailboxViewPreferenceKey.listDensity) private var densityRaw = MailboxListDensity.platformDefault.rawValue
+    @BrevPreference(MailboxViewPreferenceKey.listDensity) private var densityRaw = MailboxListDensity.platformDefault.rawValue
     let color: Color
 
     func body(content: Content) -> some View {

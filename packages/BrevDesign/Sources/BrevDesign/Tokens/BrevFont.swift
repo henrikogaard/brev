@@ -76,7 +76,7 @@ public extension View {
 private struct BrevFontModifier: ViewModifier {
     let token: BrevFont
     let desktopSize: CGFloat?
-    @AppStorage(MailboxViewPreferenceKey.textSize) private var textSizeRaw = MailboxTextSize.medium.rawValue
+    @BrevPreference(MailboxViewPreferenceKey.textSize) private var textSizeRaw = MailboxTextSize.medium.rawValue
     @Environment(\.brevFontFamily) private var family
 
     func body(content: Content) -> some View {
@@ -131,7 +131,7 @@ public extension View {
 }
 
 private struct BrevDesktopSizingModifier: ViewModifier {
-    @AppStorage(MailboxViewPreferenceKey.listDensity) private var densityRaw = MailboxListDensity.platformDefault.rawValue
+    @BrevPreference(MailboxViewPreferenceKey.listDensity) private var densityRaw = MailboxListDensity.platformDefault.rawValue
 
     func body(content: Content) -> some View {
         #if os(macOS)

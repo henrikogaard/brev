@@ -295,6 +295,129 @@ struct BackgroundRecentIndexingCoordinatorTests {
         )
     }
 
+    private static let nextFolders = [
+        Folder(id: "INBOX", name: "Inbox", role: .inbox),
+        Folder(id: "TRASH", name: "Trash", role: .trash)
+    ]
+
+    private func nextCoordinator(
+        _ spy: IndexingSpyBackend,
+        store: BackgroundIndexingProgressStore,
+        settings: BackgroundIndexingSettings = BackgroundIndexingSettings(isEnabled: true, windowDays: .days30),
+        environment: BackgroundIndexingEnvironmentSnapshot = BackgroundIndexingEnvironmentSnapshot(),
+        delay: Duration = .zero
+    ) -> BackgroundRecentIndexingCoordinator {
+        BackgroundRecentIndexingCoordinator(
+            backendsProvider: { [spy] },
+            settingsProvider: { settings },
+            environmentProvider: { environment },
+            progressStore: store,
+            now: { fixedNow },
+            nextMessageDelay: delay
+        )
+    }
+
+    private func nextSpy(
+        trash: [MessageHeader] = [], preCached: Set<String> = []
+    ) -> IndexingSpyBackend {
+        IndexingSpyBackend(
+            folders: Self.nextFolders,
+            headersByFolder: ["TRASH": trash],
+            bodiesByID: ["m1": body(id: "m1"), "m2": body(id: "m2")],
+            preCachedBodyIDs: preCached,
+            cacheBodyAfterFetch: true
+        )
+    }
+
+    private func sourceID(_ spy: IndexingSpyBackend) -> MailSourceID {
+        MailSourceID(accountID: spy.account.id, mailboxID: "main")
+    }
+
+    @Test("the next message is fetched once and not marked as read")
+    func nextMessageIsFetchedOnce() async throws {
+        let (store, defaults, suite) = try makeStore("next")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let spy = nextSpy()
+        let coordinator = nextCoordinator(spy, store: store)
+
+        for _ in 0 ..< 2 {
+            coordinator.prepareNext(header(id: "m1", daysAgo: 2), sourceID: sourceID(spy), folders: Self.nextFolders)
+            await coordinator.waitForNextMessage()
+        }
+
+        #expect(spy.bodyFetchIDs == ["m1"])
+        #expect(spy.setReadCalls == 0)
+        #expect(spy.foldersCalls == 0)
+    }
+
+    @Test("the next message is left alone when indexing is off, paused or not allowed on this network")
+    func nextMessageFollowsIndexingSettings() async throws {
+        let (store, defaults, suite) = try makeStore("next-off")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let spy = nextSpy()
+        let next = header(id: "m1", daysAgo: 2)
+
+        let off = nextCoordinator(spy, store: store, settings: .defaults)
+        let metered = nextCoordinator(spy, store: store, environment: .init(isExpensiveNetwork: true))
+        let offline = nextCoordinator(spy, store: store, environment: .init(isOnline: false))
+        let paused = nextCoordinator(spy, store: store)
+        paused.pause()
+        for coordinator in [off, metered, offline, paused] {
+            coordinator.prepareNext(next, sourceID: sourceID(spy), folders: Self.nextFolders)
+            await coordinator.waitForNextMessage()
+        }
+
+        spy.setRetryAvailableAt(fixedNow.addingTimeInterval(60))
+        let limited = nextCoordinator(spy, store: store)
+        limited.prepareNext(next, sourceID: sourceID(spy), folders: Self.nextFolders)
+        await limited.waitForNextMessage()
+
+        #expect(spy.bodyFetchIDs.isEmpty)
+        #expect(spy.backgroundBodyFetchIDs.isEmpty)
+    }
+
+    @Test("old, downloaded, deleted and unknown next messages are not fetched")
+    func nextMessageSkipsWhatIndexingSkips() async throws {
+        let (store, defaults, suite) = try makeStore("next-skips")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let alsoInTrash = header(id: "m2", folderID: "TRASH", daysAgo: 2)
+        let spy = nextSpy(trash: [alsoInTrash], preCached: ["m1"])
+        let coordinator = nextCoordinator(spy, store: store)
+
+        let skipped: [MessageHeader?] = [
+            nil,
+            header(id: "m1", daysAgo: 2),
+            header(id: "m2", daysAgo: 2),
+            alsoInTrash,
+            header(id: "m3", daysAgo: 31),
+            header(id: "m4", folderID: "unknown", daysAgo: 2)
+        ]
+        for next in skipped {
+            coordinator.prepareNext(next, sourceID: sourceID(spy), folders: Self.nextFolders)
+            await coordinator.waitForNextMessage()
+        }
+
+        #expect(spy.bodyFetchIDs.isEmpty)
+    }
+
+    @Test("stepping on before the delay ends fetches only the last next message")
+    func quickSteppingFetchesOnlyTheLast() async throws {
+        let (store, defaults, suite) = try makeStore("next-quick")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let spy = nextSpy()
+        let coordinator = nextCoordinator(spy, store: store, delay: .milliseconds(20))
+
+        coordinator.prepareNext(header(id: "m1", daysAgo: 2), sourceID: sourceID(spy), folders: Self.nextFolders)
+        coordinator.prepareNext(header(id: "m2", daysAgo: 2), sourceID: sourceID(spy), folders: Self.nextFolders)
+        await coordinator.waitForNextMessage()
+        #expect(spy.bodyFetchIDs == ["m2"])
+
+        coordinator.prepareNext(header(id: "m1", daysAgo: 2), sourceID: sourceID(spy), folders: Self.nextFolders)
+        coordinator.pause()
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(spy.bodyFetchIDs == ["m2"])
+    }
+
     @Test("zero work and zero network calls occur while disabled")
     func zeroNetworkWhenDisabled() async throws {
         let (store, defaults, suite) = try makeStore("disabled")

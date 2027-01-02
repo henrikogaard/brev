@@ -1113,6 +1113,17 @@ public struct JMAPEmail: Codable, Equatable, Sendable {
         headers = try container.decodeIfPresent([JMAPEmailHeader].self, forKey: .headers)
     }
 
+    /// The same email with only what a message list needs, for keeping many of them in memory.
+    func withoutBody() -> JMAPEmail {
+        guard bodyValues != nil || bodyStructure != nil || headers != nil else { return self }
+        return JMAPEmail(
+            id: id, blobId: blobId, threadId: threadId, mailboxIds: mailboxIds, keywords: keywords, size: size,
+            receivedAt: receivedAt, sentAt: sentAt, messageId: messageId, inReplyTo: inReplyTo, references: references,
+            from: from, to: to, cc: cc, bcc: bcc, replyTo: replyTo, subject: subject, hasAttachment: hasAttachment,
+            preview: preview
+        )
+    }
+
     /// Converts this JMAP email into Brev's `MessageHeader` for `folderID`.
     public func toMessageHeader(folderID: String) -> MessageHeader {
         let activeKeywords = keywords.compactMap { $0.value ? $0.key : nil }

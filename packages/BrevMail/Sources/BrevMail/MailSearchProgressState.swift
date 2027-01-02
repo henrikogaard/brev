@@ -395,17 +395,15 @@ enum MailSearchExecution {
         var excludedMessageIDs: Set<MessageHeader.ID> = []
         if !excludedFolderIDs.isEmpty {
             do {
-                for folderID in excludedFolderIDs {
-                    let trashQuery = SearchQuery(text: "", folderID: folderID, execution: .cacheOnly)
-                    let trashHeaders: [MessageHeader]
-                    if let sourceID {
-                        trashHeaders = try await backend.search(trashQuery, sourceID: sourceID)
-                    } else {
-                        trashHeaders = try await backend.search(trashQuery)
+                excludedMessageIDs = try await withThrowingTaskGroup(of: [MessageHeader.ID].self) { group in
+                    for folderID in excludedFolderIDs {
+                        group.addTask {
+                            let trashQuery = SearchQuery(text: "", folderID: folderID, execution: .cacheOnly)
+                            guard let sourceID else { return try await backend.search(trashQuery).map(\.id) }
+                            return try await backend.search(trashQuery, sourceID: sourceID).map(\.id)
+                        }
                     }
-                    for header in trashHeaders {
-                        excludedMessageIDs.insert(header.id)
-                    }
+                    return try await group.reduce(into: []) { $0.formUnion($1) }
                 }
             } catch {
                 // Fail closed: if Trash/Spam membership cannot be enumerated, do not pull extra cached candidates.
@@ -413,6 +411,8 @@ enum MailSearchExecution {
             }
         }
 
+        // The next typed letter replaces this search. Don't read more mail for the old one.
+        guard !Task.isCancelled else { return lexicalHeaders }
         var metadataQuery = query
         metadataQuery.text = ""
         metadataQuery.execution = .cacheOnly
@@ -429,8 +429,18 @@ enum MailSearchExecution {
             // so `backend.search(metadataQuery)` returns empty by contract (`query.hasSearchCriteria`).
             // Enumerate eligible cached folders directly under `execution = .cacheOnly` (zero network).
             let eligibleFolders = folders.filter { !excludedFolderIDs.contains($0.id) }
+            // The newest 250 are enough, so don't load a whole folder to pick them.
+            let bounded = sourceID == nil ? nil : backend.extensionService(BoundedCachedHeaderProviding.self)
             for folder in eligibleFolders {
                 guard candidatePool.count < 250 else { break }
+                guard !Task.isCancelled else { return lexicalHeaders }
+                if let bounded, let sourceID {
+                    let newest = try? await bounded.cachedMessageHeaders(
+                        in: folder, sourceID: sourceID, limit: 250 - candidatePool.count
+                    )
+                    candidatePool.append(contentsOf: newest ?? [])
+                    continue
+                }
                 var folderQuery = metadataQuery
                 folderQuery.folderID = folder.id
                 let page: [MessageHeader]

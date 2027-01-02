@@ -75,6 +75,8 @@ public struct BackgroundIndexingEnvironmentSnapshot: Equatable, Sendable {
 /// - Tracks attachment completion per attachment ID so mid-message pauses preserve completed
 ///   attachments without skipping remaining ones, and retries transient download/timeout/FTS
 ///   failures on later passes while deterministically skipping inline, oversized, or unsupported files.
+/// - `prepareNext` fetches the message after the open one ahead of its turn, under the same opt-in,
+///   window, network, power, Trash and Spam rules.
 /// - Reconciles stored attachment progress against live FTS index IDs so removing the
 ///   attachment index cleanly re-enables indexing.
 @MainActor
@@ -107,12 +109,18 @@ public final class BackgroundRecentIndexingCoordinator {
     private let maxAttachmentBytes: Int
     private let pacingDelay: Duration
     private let batchInterval: Duration
+    private let nextMessageDelay: Duration
     private let sleep: @Sendable (Duration) async throws -> Void
 
     private var activeTask: Task<Void, Never>?
+    private var nextMessageTask: Task<Void, Never>?
     private var activeGeneration = 0
     private var isUserPaused = false
     private var needsFollowUpSweep = false
+    /// Progress that is not written yet. Each write encodes every indexed ID of the account.
+    private var unsavedProgress: [String: BackgroundIndexingAccountProgress] = [:]
+    private var lastProgressSave: ContinuousClock.Instant?
+    private static let progressSaveInterval: Duration = .seconds(2)
 
     private static let excludedCanonicalLabels: Set<String> = [
         "trash",
@@ -135,6 +143,7 @@ public final class BackgroundRecentIndexingCoordinator {
     ///   - maxAttachmentBytes: Maximum per-attachment byte size (and fallback raw-source cap) for background indexing.
     ///   - pacingDelay: Polite yield delay between message fetches inside a batch.
     ///   - batchInterval: Polite breather delay between consecutive throttled batches when a backlog remains.
+    ///   - nextMessageDelay: How long a message stays open before the next one is fetched.
     ///   - sleep: Async sleep implementation (injectable for deterministic tests).
     public init(
         backendsProvider: @escaping @MainActor () -> [any MailBackend] = { [] },
@@ -155,6 +164,7 @@ public final class BackgroundRecentIndexingCoordinator {
         maxAttachmentBytes: Int = BackgroundIndexingSettings.defaultMaxAttachmentBytes,
         pacingDelay: Duration = .milliseconds(150),
         batchInterval: Duration = .milliseconds(500),
+        nextMessageDelay: Duration = .milliseconds(300),
         sleep: @escaping @Sendable (Duration) async throws -> Void = { duration in
             try await Task.sleep(for: duration)
         }
@@ -168,6 +178,7 @@ public final class BackgroundRecentIndexingCoordinator {
         self.maxAttachmentBytes = max(1, maxAttachmentBytes)
         self.pacingDelay = pacingDelay
         self.batchInterval = batchInterval
+        self.nextMessageDelay = nextMessageDelay
         self.sleep = sleep
         statusModel = BackgroundIndexingStatusModel()
         lastIndexedAt = progressStore.latestIndexedAt()
@@ -336,6 +347,36 @@ public final class BackgroundRecentIndexingCoordinator {
         await activeTask?.value
     }
 
+    /// Whether the message after the open one may be fetched now.
+    var mayPrepareNext: Bool {
+        let settings = settingsProvider()
+        return settings.isEnabled && !isUserPaused && environmentProvider().pauseReason(for: settings) == nil
+    }
+
+    /// Fetches the message after the open one, so that it opens from this device.
+    ///
+    /// This only moves one message to the front of the indexing queue. It does nothing unless recent-mail
+    /// indexing is on and may run now, and it leaves out the same messages as a pass does. Each call
+    /// replaces the previous one, so stepping quickly through a list fetches nothing on the way.
+    /// - Parameters:
+    ///   - header: The next message in the visible order, or `nil` when there is none.
+    ///   - sourceID: The mailbox that owns the message.
+    ///   - folders: The folders of that mailbox, used to leave out Trash and Spam.
+    public func prepareNext(_ header: MessageHeader?, sourceID: MailSourceID?, folders: [Folder]) {
+        nextMessageTask?.cancel()
+        nextMessageTask = nil
+        guard let header, let sourceID, mayPrepareNext(header) else { return }
+        nextMessageTask = Task(priority: .utility) { @MainActor [weak self, nextMessageDelay, sleep] in
+            do { try await sleep(nextMessageDelay) } catch { return }
+            await self?.fetchNext(header, sourceID: sourceID, folders: folders)
+        }
+    }
+
+    /// Waits for the message that `prepareNext` is fetching.
+    func waitForNextMessage() async {
+        await nextMessageTask?.value
+    }
+
     // MARK: - Private execution
 
     private func startPassIfIdle() {
@@ -347,7 +388,50 @@ public final class BackgroundRecentIndexingCoordinator {
         }
     }
 
+    private func mayPrepareNext(_ header: MessageHeader) -> Bool {
+        mayPrepareNext && header.date >= cutoffDate(for: settingsProvider())
+            && !Self.hasExcludedTrashOrSpamLabel(header)
+    }
+
+    private func fetchNext(_ header: MessageHeader, sourceID: MailSourceID, folders: [Folder]) async {
+        // A folder that isn't known can't be told apart from Trash.
+        guard let folder = folders.first(where: { $0.id == header.folderID }), Self.isEligibleFolder(folder),
+              sourceID.accountID != LocalMailBackend.accountID,
+              let backend = backendsProvider().first(where: { $0.account.id == sourceID.accountID })
+        else { return }
+        if let cachedBodies = backend.extensionService(CachedMessageBodyProviding.self),
+           await cachedBodies.cachedBody(for: header.id, sourceID: sourceID) != nil { return }
+        for excluded in folders where !Self.isEligibleFolder(excluded) {
+            if await Self.isCached(header.id, in: excluded, sourceID: sourceID, backend: backend) { return }
+        }
+        guard !Task.isCancelled, mayPrepareNext(header),
+              backend.extensionService(MailboxAvailabilityProviding.self)?.retryAvailableAt == nil
+        else { return }
+        // Opening the message fetches it again and shows any error.
+        _ = try? await resolveBody(for: Candidate(
+            backend: backend, sourceID: sourceID, folderID: header.folderID, header: header,
+            needsBody: true, needsAttachments: false
+        ))
+    }
+
+    private static func isCached(
+        _ messageID: MessageHeader.ID, in folder: Folder, sourceID: MailSourceID, backend: any MailBackend
+    ) async -> Bool {
+        if let provider = backend.extensionService(CachedMessageHeaderProviding.self) {
+            return await provider.cachedMessageHeader(messageID: messageID, folderID: folder.id) != nil
+        }
+        let headers = try? await backend.cachedMessageHeaders(in: folder, sourceID: sourceID)
+        return headers?.contains { $0.id == messageID } ?? false
+    }
+
+    private func cutoffDate(for settings: BackgroundIndexingSettings) -> Date {
+        now().addingTimeInterval(-TimeInterval(settings.windowDays.days) * 86400)
+    }
+
     private func cancelActiveWork() {
+        nextMessageTask?.cancel()
+        nextMessageTask = nil
+        saveUnsavedProgress()
         activeGeneration &+= 1
         activeTask?.cancel()
         activeTask = nil
@@ -451,8 +535,9 @@ public final class BackgroundRecentIndexingCoordinator {
             return .stopped
         }
 
+        defer { saveUnsavedProgress() }
         let backends = backendsProvider().filter { $0.account.id != LocalMailBackend.accountID }
-        let cutoffDate = now().addingTimeInterval(-TimeInterval(initialSettings.windowDays.days) * 86400)
+        let cutoffDate = cutoffDate(for: initialSettings)
 
         var candidates: [Candidate] = []
         var progressByAccount: [String: BackgroundIndexingAccountProgress] = [:]
@@ -720,7 +805,19 @@ public final class BackgroundRecentIndexingCoordinator {
         generation: Int
     ) {
         guard generation == activeGeneration, !Task.isCancelled else { return }
-        progressStore.save(progress, accountID: accountID)
+        unsavedProgress[accountID] = progress
+        if let lastProgressSave, lastProgressSave.duration(to: .now) < Self.progressSaveInterval { return }
+        saveUnsavedProgress()
+    }
+
+    /// A pass that ends without this repeats at most the last two seconds of work.
+    private func saveUnsavedProgress() {
+        guard !unsavedProgress.isEmpty else { return }
+        for (accountID, progress) in unsavedProgress {
+            progressStore.save(progress, accountID: accountID)
+        }
+        unsavedProgress = [:]
+        lastProgressSave = .now
     }
 
     private func resolveBody(for candidate: Candidate) async throws -> MessageBody? {

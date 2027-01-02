@@ -72,7 +72,7 @@ enum FolderSidebarSourceExpansionPolicy {
     }
 
     /// Encodes expanded source IDs and seeds the raw-`Data` decode cache so the
-    /// matching `@AppStorage` loopback hits memory without re-decoding JSON.
+    /// matching `@BrevPreference` loopback hits memory without re-decoding JSON.
     static func encodeExpandedSourceIDs(_ ids: Set<MailSourceID>) -> Data {
         guard let encoded = try? JSONEncoder().encode(ids) else { return Data() }
         decodeCacheLock.withLock {
@@ -1209,7 +1209,7 @@ struct FolderDisclosureState: Codable, Equatable, Sendable {
     }
 
     /// Encodes disclosure state and seeds the raw-`Data` decode cache so the
-    /// matching `@AppStorage` loopback avoids redundant JSON decoding.
+    /// matching `@BrevPreference` loopback avoids redundant JSON decoding.
     static func encode(_ state: FolderDisclosureState) -> Data {
         guard let encoded = try? JSONEncoder().encode(state) else { return Data() }
         decodeCacheLock.withLock {

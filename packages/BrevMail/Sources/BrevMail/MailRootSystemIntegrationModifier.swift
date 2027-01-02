@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevDesign
 import BrevSettings
 import CoreSpotlight
 import Foundation
@@ -178,7 +179,7 @@ struct MailRootSystemIntegrationModifier: ViewModifier {
 /// Stays unmounted when Spotlight indexing is disabled so disabled sessions
 /// pay zero `[MessageHeader]` retention or `O(N)` diffing cost on `@MainActor`.
 private struct SpotlightHeaderIndexObserver: View {
-    @AppStorage(SpotlightIndexingSettings.Key.isEnabled) private var isSpotlightEnabled = false
+    @BrevPreference(SpotlightIndexingSettings.Key.isEnabled) private var isSpotlightEnabled = false
     let navigation: MailNavigationState
     let onIndexHeaders: ([MessageHeader]) -> Void
 

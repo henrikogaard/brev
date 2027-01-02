@@ -35,7 +35,7 @@ public struct MoveToSheet: View {
     @State private var recentFolderIDs: [Folder.ID]
     @State private var newFolderName = ""
 
-    @AppStorage(FolderAppearancePreferences.storageKey) private var appearanceData = Data()
+    @BrevPreference(FolderAppearancePreferences.storageKey) private var appearanceData = Data()
     private var folderStyles: [Folder.ID: FolderAppearance] {
         FolderAppearancePreferences(data: appearanceData).resolved(in: allFolders, sourceID: sourceID)
     }

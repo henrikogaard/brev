@@ -79,6 +79,14 @@ enum ComposeHTMLPublicationPolicy {
     /// A short window keeps the published draft body fresh while avoiding a
     /// full attributed-string walk for every SwiftUI update.
     static let debounceNanoseconds: UInt64 = 50_000_000
+
+    /// A long draft takes longer to turn into HTML, and doing that between every two keys makes
+    /// typing stutter. Wait for a pause that keeps it to about 4% of the time, at most 0.75 s.
+    static func delay(afterSerializing cost: Duration, minimum: UInt64 = debounceNanoseconds) -> UInt64 {
+        let parts = cost.components
+        let nanoseconds = Double(parts.seconds) * 1e9 + Double(parts.attoseconds) / 1e9
+        return max(minimum, UInt64(min(750_000_000, max(0, nanoseconds * 25))))
+    }
 }
 
 /// Deterministic state machine for a debounced publication stream.
@@ -130,7 +138,8 @@ final class ComposeHTMLPublicationController<Value> {
     private let isCurrent: () -> Bool
     private let serialize: (Value) -> String
     private let publish: (String) -> Void
-    private let delayNanoseconds: UInt64
+    private let minimumDelay: UInt64
+    private(set) var delayNanoseconds: UInt64
 
     /// Creates a debounced publication controller.
     /// - Parameter isCurrent: Whether the editor shows the text SwiftUI holds. Right after Brev replaces the
@@ -142,6 +151,7 @@ final class ComposeHTMLPublicationController<Value> {
         serialize: @escaping (Value) -> String,
         publish: @escaping (String) -> Void
     ) {
+        minimumDelay = delayNanoseconds
         self.delayNanoseconds = delayNanoseconds
         self.isCurrent = isCurrent
         self.serialize = serialize
@@ -165,7 +175,7 @@ final class ComposeHTMLPublicationController<Value> {
                   isCurrent() else {
                 return
             }
-            let serialized = serialize(pending())
+            let serialized = timedSerialize(pending())
             guard !Task.isCancelled, state.isCurrent(generation) else { return }
             publishIfChanged(serialized)
         }
@@ -181,7 +191,15 @@ final class ComposeHTMLPublicationController<Value> {
         publicationTask?.cancel()
         publicationTask = nil
         guard let pending = state.flush() else { return }
-        publishIfChanged(serialize(pending()))
+        publishIfChanged(timedSerialize(pending()))
+    }
+
+    private func timedSerialize(_ value: Value) -> String {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let html = serialize(value)
+        delayNanoseconds = ComposeHTMLPublicationPolicy.delay(afterSerializing: clock.now - start, minimum: minimumDelay)
+        return html
     }
 
     /// Cancels delayed work and drops any unpublished snapshot.

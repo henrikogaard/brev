@@ -98,7 +98,7 @@ struct FolderSidebarSnapshotTests {
         .brevDesktopSizing()
         .brevTheme(theme)
         .environment(\.colorScheme, theme.mode.colorScheme)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         assertSnapshot(of: organizerImage(of: host, size: CGSize(width: 580, height: 290)),
@@ -296,7 +296,7 @@ struct FolderSidebarSnapshotTests {
                 .background(theme.bgSecondary.color)
                 .brevTheme(theme)
                 .environment(\.colorScheme, theme.mode.colorScheme)
-                .defaultAppStorage(defaults)
+                .brevPreferenceStore(defaults)
             let host = NSHostingController(rootView: view)
             host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
             assertSnapshot(
@@ -337,7 +337,7 @@ struct FolderSidebarSnapshotTests {
             .background(theme.bgSecondary.color)
             .brevTheme(theme)
             .environment(\.colorScheme, theme.mode.colorScheme)
-            .defaultAppStorage(defaults)
+            .brevPreferenceStore(defaults)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         assertSnapshot(
@@ -375,7 +375,7 @@ struct FolderSidebarSnapshotTests {
         .frame(width: 260, height: 420)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
 
         let host = NSHostingController(rootView: view)
         host.view.frame = CGRect(x: 0, y: 0, width: 260, height: 420)
@@ -451,7 +451,7 @@ struct FolderSidebarSnapshotTests {
             .frame(width: 240, height: 320)
             .background(theme.bgPrimary.color)
             .brevTheme(theme)
-            .defaultAppStorage(defaults)
+            .brevPreferenceStore(defaults)
 
             let host = NSHostingController(rootView: view)
             host.view.frame = CGRect(x: 0, y: 0, width: 240, height: 320)
@@ -517,7 +517,7 @@ struct FolderSidebarSnapshotTests {
         .frame(width: 260, height: 360)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
 
         let host = NSHostingController(rootView: view)
         host.view.frame = CGRect(x: 0, y: 0, width: 260, height: 360)
@@ -570,7 +570,7 @@ struct FolderSidebarSnapshotTests {
             .background(theme.bgSecondary.color)
             .brevTheme(theme)
             .environment(\.colorScheme, theme.mode.colorScheme)
-            .defaultAppStorage(defaults)
+            .brevPreferenceStore(defaults)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 240, height: 620)),

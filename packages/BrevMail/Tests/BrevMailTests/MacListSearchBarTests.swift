@@ -30,7 +30,7 @@ struct MacListSearchBarTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let view = MessageListSearchField(text: .constant("Oslo"), prompt: "Search")
             .frame(width: 300)
-            .defaultAppStorage(defaults)
+            .brevPreferenceStore(defaults)
         let host = NSHostingController(rootView: view)
         let window = NSWindow(contentViewController: host)
         window.isReleasedWhenClosed = false
@@ -151,7 +151,7 @@ struct MacListSearchBarTests {
             onChangeTheme: { _ in }
         )
         .brevTheme(.brevMonoDark)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
 
         let host = NSHostingController(rootView: rootView)
         host.sceneBridgingOptions = [.toolbars]
@@ -257,7 +257,7 @@ struct MacListSearchBarTests {
         let navigation = MailNavigationState()
         let root = BrevMailRootView(testingBackend: MockBackend(), navigation: navigation,
                                     settingsStore: SettingsPersistenceStore(defaults: defaults), onChangeTheme: { _ in })
-            .brevTheme(.brevMonoDark).defaultAppStorage(defaults)
+            .brevTheme(.brevMonoDark).brevPreferenceStore(defaults)
         let host = NSHostingController(rootView: root)
         let window = NSWindow(contentViewController: host)
         window.setContentSize(NSSize(width: 1200, height: 740))
@@ -300,7 +300,7 @@ struct MacListSearchBarTests {
         let root = BrevMailRootView(testingBackend: MockBackend(), navigation: navigation,
                                     settingsStore: SettingsPersistenceStore(defaults: defaults), onChangeTheme: { _ in })
             .environment(\.brevWorkspace, workspace)
-            .brevTheme(.brevMonoDark).defaultAppStorage(defaults)
+            .brevTheme(.brevMonoDark).brevPreferenceStore(defaults)
         let host = NSHostingController(rootView: root)
         host.sceneBridgingOptions = [.toolbars]
         let window = NSWindow(contentViewController: host)
@@ -338,7 +338,7 @@ struct MacListSearchBarTests {
         let backend = HeldMailboxesBackend()
         let root = BrevMailRootView(testingBackend: backend, navigation: navigation,
                                     settingsStore: SettingsPersistenceStore(defaults: defaults), onChangeTheme: { _ in })
-            .brevTheme(.brevMonoDark).defaultAppStorage(defaults)
+            .brevTheme(.brevMonoDark).brevPreferenceStore(defaults)
         let host = NSHostingController(rootView: root)
         let window = NSWindow(contentViewController: host)
         window.setContentSize(NSSize(width: 1200, height: 740))

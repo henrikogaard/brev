@@ -14,6 +14,7 @@
 import AppKit
 import BrevAI
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevThemes
 import Foundation
@@ -165,7 +166,7 @@ struct ComposeViewMacOSSnapshotTests {
         .initialFormattingBarVisible(true)
         .frame(width: 700, height: 560)
         .brevTheme(theme)
-        .defaultAppStorage(defaults)
+        .brevPreferenceStore(defaults)
         .environment(\.colorScheme, theme.mode.colorScheme)
         .environment(\.locale, Locale(identifier: "en_US"))
         // The CI Mac has Reduce Transparency on, which draws a plain fallback instead of the usual look.

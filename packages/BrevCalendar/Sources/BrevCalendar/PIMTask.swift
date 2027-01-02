@@ -385,7 +385,7 @@ public enum PIMTaskStoreError: Error, Sendable {
 /// removal contract applies without extra wiring.
 public actor JSONPIMTaskStore: PIMTaskStore {
     private let localDataStore: FilePIMSourceLocalDataStore
-    private var cache: [String: [PIMTask]] = [:]
+    private var cache = PIMFileRecordCache<PIMTask>()
 
     /// - Parameter localDataStore: The per-source local-data layout owner.
     public init(localDataStore: FilePIMSourceLocalDataStore) {
@@ -396,7 +396,7 @@ public actor JSONPIMTaskStore: PIMTaskStore {
         for sourceID: PIMSource.ID,
         collectionID: PIMCollection.ID
     ) async throws -> [PIMTask] {
-        try load(sourceID: sourceID, collectionID: collectionID)
+        try load(fileURL(for: sourceID, collectionID: collectionID))
     }
 
     public func tasks(for sourceID: PIMSource.ID) async throws -> [PIMTask] {
@@ -411,14 +411,7 @@ public actor JSONPIMTaskStore: PIMTaskStore {
         }
         var all: [PIMTask] = []
         for name in names where name.hasSuffix(".json") {
-            let data = try Data(contentsOf: directory.appendingPathComponent(name))
-            guard let records = try? JSONDecoder.pimTaskStore.decode(
-                [PIMTask].self,
-                from: data
-            ) else {
-                throw PIMTaskStoreError.unreadableStore
-            }
-            all.append(contentsOf: records)
+            try all.append(contentsOf: load(directory.appendingPathComponent(name)))
         }
         return all
     }
@@ -429,13 +422,7 @@ public actor JSONPIMTaskStore: PIMTaskStore {
         collectionID: PIMCollection.ID
     ) async throws {
         let url = fileURL(for: sourceID, collectionID: collectionID)
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        let data = try JSONEncoder.pimTaskStore.encode(tasks)
-        try data.write(to: url, options: .atomic)
-        cache[cacheKey(sourceID: sourceID, collectionID: collectionID)] = tasks
+        try cache.write(JSONEncoder.pimTaskStore.encode(tasks), of: tasks, to: url)
         NotificationCenter.default.post(name: .pimTasksCacheDidChange, object: nil)
     }
 
@@ -443,11 +430,7 @@ public actor JSONPIMTaskStore: PIMTaskStore {
         for sourceID: PIMSource.ID,
         collectionID: PIMCollection.ID
     ) async throws {
-        let url = fileURL(for: sourceID, collectionID: collectionID)
-        if FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
-        }
-        cache[cacheKey(sourceID: sourceID, collectionID: collectionID)] = nil
+        try cache.remove(at: fileURL(for: sourceID, collectionID: collectionID))
         NotificationCenter.default.post(name: .pimTasksCacheDidChange, object: nil)
     }
 
@@ -476,35 +459,13 @@ public actor JSONPIMTaskStore: PIMTaskStore {
             .replacingOccurrences(of: "=", with: "")
     }
 
-    private func cacheKey(
-        sourceID: PIMSource.ID,
-        collectionID: PIMCollection.ID
-    ) -> String {
-        "\(sourceID)|\(collectionID)"
-    }
-
-    private func load(
-        sourceID: PIMSource.ID,
-        collectionID: PIMCollection.ID
-    ) throws -> [PIMTask] {
-        let key = cacheKey(sourceID: sourceID, collectionID: collectionID)
-        if let cached = cache[key] { return cached }
-        let url = fileURL(for: sourceID, collectionID: collectionID)
-        let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch where isPIMStoreMissingPathError(error) {
-            cache[key] = []
-            return []
+    private func load(_ url: URL) throws -> [PIMTask] {
+        try cache.records(at: url) { data in
+            guard let records = try? JSONDecoder.pimTaskStore.decode([PIMTask].self, from: data) else {
+                throw PIMTaskStoreError.unreadableStore
+            }
+            return records
         }
-        guard let records = try? JSONDecoder.pimTaskStore.decode(
-            [PIMTask].self,
-            from: data
-        ) else {
-            throw PIMTaskStoreError.unreadableStore
-        }
-        cache[key] = records
-        return records
     }
 }
 

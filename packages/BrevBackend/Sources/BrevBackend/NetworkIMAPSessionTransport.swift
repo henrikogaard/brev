@@ -80,6 +80,14 @@ public final class NetworkIMAPSessionTransport: IMAPSessionTransport, @unchecked
         return try await state.readData(maxLength: maxLength, socket: socket, generation: generation)
     }
 
+    public func bufferedLine() async -> String? {
+        await state.bufferedLine()
+    }
+
+    public func bufferedData(maxLength: Int) async -> Data? {
+        await state.bufferedData(maxLength: maxLength)
+    }
+
     public func writeLine(_ line: String) async throws {
         let socket = try await state.requireSocket()
         do {
@@ -106,6 +114,9 @@ public final class NetworkIMAPSessionTransport: IMAPSessionTransport, @unchecked
 // MARK: - Transport state actor
 
 private actor NetworkIMAPTransportState {
+    /// Message lists and long search results come in far fewer reads than with a page-sized one.
+    private static let readByteCount = 64 * 1024
+
     private var socket: (any MailSocketConnection)?
     private var lineBuffer = IMAPLineBuffer()
     private var generation = 0
@@ -138,6 +149,14 @@ private actor NetworkIMAPTransportState {
         lineBuffer = IMAPLineBuffer()
     }
 
+    func bufferedLine() -> String? {
+        lineBuffer.takeLine()
+    }
+
+    func bufferedData(maxLength: Int) -> Data? {
+        lineBuffer.takeData(maxLength: maxLength)
+    }
+
     func readLine(socket: any MailSocketConnection, generation: Int) async throws -> String {
         while true {
             if let line = lineBuffer.takeLine() {
@@ -147,7 +166,7 @@ private actor NetworkIMAPTransportState {
                 throw IMAPClientError.transport("IMAP response line exceeded the maximum length.")
             }
             do {
-                let chunk = try await socket.read(maxLength: 4096)
+                let chunk = try await socket.read(maxLength: Self.readByteCount)
                 guard self.generation == generation, self.socket != nil else {
                     throw IMAPClientError.transport("IMAP transport session changed while reading.")
                 }

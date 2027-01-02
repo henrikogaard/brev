@@ -58,11 +58,11 @@ public struct FolderSidebar: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.colorSchemeContrast) private var selectionContrast
     @Environment(\.networkMonitor) private var monitor
-    @AppStorage("folder.disclosureState") private var disclosureStateData = Data()
-    @AppStorage("mailbox.disclosureState") private var mailboxDisclosureData = Data()
-    @AppStorage(MailboxViewPreferenceKey.listDensity) private var listDensityRaw = MailboxListDensity.platformDefault.rawValue
-    @AppStorage(MailboxFavorites.storageKey) private var favoritesData = Data()
-    @AppStorage(FolderAppearancePreferences.storageKey) private var appearanceData = Data()
+    @BrevPreference("folder.disclosureState") private var disclosureStateData = Data()
+    @BrevPreference("mailbox.disclosureState") private var mailboxDisclosureData = Data()
+    @BrevPreference(MailboxViewPreferenceKey.listDensity) private var listDensityRaw = MailboxListDensity.platformDefault.rawValue
+    @BrevPreference(MailboxFavorites.storageKey) private var favoritesData = Data()
+    @BrevPreference(FolderAppearancePreferences.storageKey) private var appearanceData = Data()
     @State private var editingAppearance: SourceFolderID?
     @State private var showsFavoritesEditor = false
     @State private var selectedFavoriteID: MailboxFavoriteID?
@@ -123,7 +123,7 @@ public struct FolderSidebar: View {
     @State private var smartViewsUserExpanded: Bool?
     /// Mirrors the persisted saved-search store purely to trigger a re-render
     /// when the editor saves; actual data is read via `SmartMailboxSettings.load()`.
-    @AppStorage(SmartMailboxSettings.storageKey) private var smartMailboxData = Data()
+    @BrevPreference(SmartMailboxSettings.storageKey) private var smartMailboxData = Data()
     #if os(iOS)
     @State private var showsSmartViewSettings = false
     #endif
@@ -3370,11 +3370,11 @@ private extension View {
 #if os(macOS)
 private struct FolderSidebarScrollEdgeEffectModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @AppStorage(WindowAppearancePreferenceKey.mode) private var savedModeRaw: String?
-    @AppStorage(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
-    @AppStorage(WindowAppearancePreferenceKey.surfaceOpacity)
+    @BrevPreference(WindowAppearancePreferenceKey.mode) private var savedModeRaw: String?
+    @BrevPreference(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
+    @BrevPreference(WindowAppearancePreferenceKey.surfaceOpacity)
     private var surfaceOpacity = WindowAppearancePreferences.defaultSurfaceOpacity
-    @AppStorage(WindowAppearancePreferenceKey.sidebarOpacity) private var savedSidebarOpacity: Double?
+    @BrevPreference(WindowAppearancePreferenceKey.sidebarOpacity) private var savedSidebarOpacity: Double?
 
     private var preferences: WindowAppearancePreferences {
         WindowAppearancePreferences(

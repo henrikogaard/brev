@@ -64,6 +64,7 @@ private final class WindowFrameStoreView: NSView {
     private weak var boundWindow: NSWindow?
     private var isLive = false
     private let observerBag = WindowFrameObserverBag()
+    private var pendingSave: Task<Void, Never>?
 
     init(defaultsKey: String) {
         self.defaultsKey = defaultsKey
@@ -126,14 +127,33 @@ private final class WindowFrameStoreView: NSView {
                 center.addObserver(forName: name, object: window, queue: .main) { [weak self, weak window] _ in
                     MainActor.assumeIsolated {
                         guard let self, let window, self.isLive else { return }
-                        UserDefaults.standard.set(
-                            WindowFramePersistence.encode(window.frame),
-                            forKey: self.defaultsKey
-                        )
+                        // A drag reports every step. Save where the window ends up.
+                        if name == NSWindow.didMoveNotification {
+                            self.saveWhenStill(window)
+                        } else {
+                            self.save(window)
+                        }
                     }
                 }
             )
         }
+    }
+
+    private func saveWhenStill(_ window: NSWindow) {
+        pendingSave?.cancel()
+        pendingSave = Task { [weak self, weak window] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self, let window else { return }
+            save(window)
+        }
+    }
+
+    private func save(_ window: NSWindow) {
+        pendingSave?.cancel()
+        pendingSave = nil
+        let frame = WindowFramePersistence.encode(window.frame)
+        guard UserDefaults.standard.string(forKey: defaultsKey) != frame else { return }
+        UserDefaults.standard.set(frame, forKey: defaultsKey)
     }
 }
 

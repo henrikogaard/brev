@@ -24,8 +24,8 @@ struct MailboxChatPanel: View {
     @Environment(\.locale) private var locale
     @Environment(\.mailboxChatProfileID) private var profileID
 
-    @AppStorage(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
-    @AppStorage(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
+    @BrevPreference(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
+    @BrevPreference(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
 
     let scope: MailboxChatScope
     let sourceID: MailSourceID?

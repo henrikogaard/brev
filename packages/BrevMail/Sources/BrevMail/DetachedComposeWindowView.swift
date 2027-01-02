@@ -49,7 +49,7 @@ public struct DetachedComposeWindowView: View {
     private let agentMemoryStore: AgentMemoryStore?
     private let driveFeature: GoogleDriveFeature?
 
-    @AppStorage(MailboxSourcePreferencesStorage.storageKey) private var mailboxSourcePreferencesData = Data()
+    @BrevPreference(MailboxSourcePreferencesStorage.storageKey) private var mailboxSourcePreferencesData = Data()
 
     @State private var resolvedBackend: (any MailBackend)?
     @State private var resolvedHeader: MessageHeader?

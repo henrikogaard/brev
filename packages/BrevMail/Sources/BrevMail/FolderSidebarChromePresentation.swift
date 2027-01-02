@@ -521,11 +521,11 @@ extension View {
 private struct MacSidebarPaneSurfaceModifier: ViewModifier {
     @Environment(\.brevTheme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @AppStorage(WindowAppearancePreferenceKey.mode) private var savedModeRaw: String?
-    @AppStorage(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
-    @AppStorage(WindowAppearancePreferenceKey.surfaceOpacity)
+    @BrevPreference(WindowAppearancePreferenceKey.mode) private var savedModeRaw: String?
+    @BrevPreference(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
+    @BrevPreference(WindowAppearancePreferenceKey.surfaceOpacity)
     private var surfaceOpacity = WindowAppearancePreferences.defaultSurfaceOpacity
-    @AppStorage(WindowAppearancePreferenceKey.sidebarOpacity) private var savedSidebarOpacity: Double?
+    @BrevPreference(WindowAppearancePreferenceKey.sidebarOpacity) private var savedSidebarOpacity: Double?
 
     private var preferences: WindowAppearancePreferences {
         WindowAppearancePreferences(
@@ -571,11 +571,11 @@ private struct MacSidebarPaneSurfaceModifier: ViewModifier {
 
 private struct MacSidebarScrollEdgeChromeModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @AppStorage(WindowAppearancePreferenceKey.mode) private var savedModeRaw: String?
-    @AppStorage(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
-    @AppStorage(WindowAppearancePreferenceKey.surfaceOpacity)
+    @BrevPreference(WindowAppearancePreferenceKey.mode) private var savedModeRaw: String?
+    @BrevPreference(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
+    @BrevPreference(WindowAppearancePreferenceKey.surfaceOpacity)
     private var surfaceOpacity = WindowAppearancePreferences.defaultSurfaceOpacity
-    @AppStorage(WindowAppearancePreferenceKey.sidebarOpacity) private var savedSidebarOpacity: Double?
+    @BrevPreference(WindowAppearancePreferenceKey.sidebarOpacity) private var savedSidebarOpacity: Double?
 
     private var preferences: WindowAppearancePreferences {
         WindowAppearancePreferences(

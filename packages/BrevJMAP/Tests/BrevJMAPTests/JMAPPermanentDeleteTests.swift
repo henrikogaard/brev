@@ -67,10 +67,11 @@ struct JMAPPermanentDeleteTests {
         await server.refile(id: "restored", in: ["mb-inbox"])
         await server.remove(id: "gone")
 
-        let error = await #expect(throws: MailBackendError.self) {
+        let error = await #expect(throws: PartialMutationError.self) {
             try await backend.delete(messageIDs: ["restored", "gone", "old"], sourceID: FakeJMAPServer.sourceID)
         }
 
+        #expect(error?.completedMessageIDs == ["gone", "old"])
         #expect(error?.localizedDescription.contains("no longer in Trash") == true)
         #expect(await server.mailboxes(of: "restored") == ["mb-inbox"])
         #expect(await server.destroyedIDs == ["old"])
@@ -137,10 +138,11 @@ struct JMAPPermanentDeleteTests {
         _ = try await backend.messages(in: FakeJMAPServer.inbox, pageToken: nil)
         _ = try await backend.messages(in: FakeJMAPServer.archive, pageToken: nil)
 
-        let error = await #expect(throws: MailBackendError.self) {
+        let error = await #expect(throws: PartialMutationError.self) {
             try await backend.delete(messageIDs: ["receipt", "newsletter"], sourceID: FakeJMAPServer.sourceID)
         }
 
+        #expect(error?.completedMessageIDs == ["newsletter"])
         #expect(error?.localizedDescription.contains("also in another folder") == true)
         #expect(await server.mailboxes(of: "receipt") == ["mb-inbox", "mb-archive"])
         #expect(await server.mailboxes(of: "newsletter") == nil)

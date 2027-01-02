@@ -13,6 +13,7 @@
 #if os(iOS)
 import BrevBackend
 import BrevCalendar
+import BrevDesign
 @testable import BrevSettings
 import BrevThemes
 import SnapshotTesting
@@ -304,7 +305,7 @@ struct SettingsFormSnapshotTests {
         try snapshot("pim-sources", variant: variant) { fixture in
             NavigationStack {
                 PIMServiceSection(sourceID: "g-con", model: model)
-                    .defaultAppStorage(fixture.defaults)
+                    .brevPreferenceStore(fixture.defaults)
                     .navigationTitle(SettingsSubpage.service("g-con").title)
                     .navigationBarTitleDisplayMode(.inline)
             }

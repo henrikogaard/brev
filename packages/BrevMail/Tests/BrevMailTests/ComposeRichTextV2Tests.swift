@@ -1285,7 +1285,7 @@ struct ComposeRichTextV2Tests {
                 }
             )
             view.inspection = { [weak self] in self?.mounted = $0 }
-            let hosting = NSHostingView(rootView: AnyView(view.defaultAppStorage(defaults)))
+            let hosting = NSHostingView(rootView: AnyView(view.brevPreferenceStore(defaults)))
             hosting.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
             if inWindow {
                 let window = NSWindow(

@@ -291,7 +291,7 @@ struct ComposeBodyEditorAppearanceIOSTests {
                     prefill: ComposePrefill(bodyText: "Testing rich editor"),
                     recoveryDefaults: defaults
                 )
-                .defaultAppStorage(defaults)
+                .brevPreferenceStore(defaults)
                 .environment(\.horizontalSizeClass, .compact)
                 .brevTheme(theme)
                 .environment(\.colorScheme, theme.mode.colorScheme)

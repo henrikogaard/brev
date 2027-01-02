@@ -312,16 +312,21 @@ public actor PIMEventSyncService {
             result.nextCursorToken = cursor?.token
         }
 
+        // Read again: an item may have been saved here while the provider answered.
+        let current = try await eventStore.events(
+            for: source.id,
+            collectionID: collection.id
+        )
         var merged: [PIMEvent]
         if result.isFullSnapshot {
             let kept = Set(result.keptItemKeys)
-            merged = result.events + cached.filter {
+            merged = result.events + current.filter {
                 kept.contains($0.providerItemKey)
             }
         } else {
             let upsertedKeys = Set(result.events.map(\.providerItemKey))
             let removedKeys = Set(result.removedItemKeys)
-            merged = cached.filter {
+            merged = current.filter {
                 !removedKeys.contains($0.providerItemKey)
                     && !upsertedKeys.contains($0.providerItemKey)
             } + result.events
@@ -330,12 +335,16 @@ public actor PIMEventSyncService {
 
         // The complete generation commits before its checkpoint: a crash
         // between the two writes re-syncs conservatively rather than
-        // skipping changes (ADR-0072 sync rule 1).
-        try await eventStore.saveEvents(
-            merged,
-            for: source.id,
-            collectionID: collection.id
-        )
+        // skipping changes (ADR-0072 sync rule 1). An unchanged generation
+        // is already on disk. The first one is always written, so an empty
+        // collection has a cache too.
+        if merged != current || cursor == nil {
+            try await eventStore.saveEvents(
+                merged,
+                for: source.id,
+                collectionID: collection.id
+            )
+        }
         try await cursorStore.saveCursor(
             PIMSyncCursor(
                 collectionID: collection.id,

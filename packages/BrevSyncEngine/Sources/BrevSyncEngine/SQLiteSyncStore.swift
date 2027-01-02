@@ -55,8 +55,16 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     private var readDB: OpaquePointer?
     private let databaseURL: URL
     private let cipher: LocalStoreCipher
+    /// Row counts per account, guarded by `readLock`, with the `data_version` they were read at.
+    private var rowCountsByAccountID: [String: (dataVersion: Int, counts: LocalSearchIndexMetrics)] = [:]
+    private var metricsCountPassStorage = 0
     private var conversationCandidateQueryCountStorage = 0
     private var threadingDecodedHeaderCountStorage = 0
+
+    /// Number of times `metrics` has counted rows (testing hook).
+    var metricsCountPasses: Int {
+        statsLock.withLock { metricsCountPassStorage }
+    }
 
     /// Number of SQLite conversation-candidate queries executed by this store (testing hook).
     var conversationCandidateQueryCount: Int {
@@ -1916,7 +1924,23 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
 
     func metrics(accountID: String) -> LocalSearchIndexMetrics? {
         withReadConnection { connection in
-            LocalSearchIndexMetrics(
+            // `data_version` changes when another connection commits, and nothing
+            // is ever written through `readDB`. The counts are therefore exact for
+            // as long as it stays the same. It is read first, so a commit during
+            // the counts makes the next call count again. The single connection of
+            // an in-memory store does not notice its own writes.
+            let dataVersion = readDB == nil ? nil : countRows("PRAGMA data_version;", bindings: [], on: connection)
+            if let saved = rowCountsByAccountID[accountID], saved.dataVersion == dataVersion {
+                return LocalSearchIndexMetrics(
+                    databaseBytes: Self.databaseBytes(at: databaseURL),
+                    indexedHeaderCount: saved.counts.indexedHeaderCount,
+                    cachedBodyCount: saved.counts.cachedBodyCount,
+                    searchDocumentCount: saved.counts.searchDocumentCount,
+                    syncedFolderCount: saved.counts.syncedFolderCount
+                )
+            }
+            statsLock.withLock { metricsCountPassStorage += 1 }
+            let metrics = LocalSearchIndexMetrics(
                 databaseBytes: Self.databaseBytes(at: databaseURL),
                 indexedHeaderCount: countRows(
                     "SELECT COUNT(*) FROM message_headers WHERE account_id = ?;",
@@ -1939,6 +1963,9 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                     on: connection
                 )
             )
+            // Zero means that the version could not be read.
+            if let dataVersion, dataVersion > 0 { rowCountsByAccountID[accountID] = (dataVersion, metrics) }
+            return metrics
         }
     }
 
