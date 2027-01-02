@@ -227,7 +227,7 @@ public actor PIMContactWriteService {
                 syncedAt: now()
             )
             let shown = source.provider == .google ? GooglePeopleContactWriter.savingGroups(of: optimistic) : optimistic
-            try await store(shown)
+            // Queued first, so the address book never shows a contact that nothing will send.
             let operation = PIMOfflineWriteOperation(
                 id: operationID,
                 sourceID: source.id,
@@ -242,6 +242,7 @@ public actor PIMContactWriteService {
             } else {
                 try await offlineQueue.enqueue(operation)
             }
+            try await store(shown)
             return shown
         }
     }
@@ -690,7 +691,6 @@ public actor PIMContactWriteService {
                 shown.photoData = record.photoData
             }
         }
-        try await store(shown, superseding: supersedingID)
         var operation = PIMOfflineWriteOperation(
             sourceID: source.id,
             payload: .updateContact(contact: record),
@@ -701,6 +701,7 @@ public actor PIMContactWriteService {
         operation.photoChange = photoChange
         operation = await queue.withKnownServerPhoto(operation, of: record)
         try await queue.enqueue(operation)
+        try await store(shown, superseding: supersedingID)
         return shown
     }
 
@@ -833,10 +834,6 @@ public actor PIMContactWriteService {
         }
         if let offlineQueue,
            PIMOfflineWriteOperation.isOfflinePendingKey(target.providerItemKey) {
-            try await removeFromCache(
-                ids: [contact.id, stored?.id, target.id].compactMap { $0 },
-                sourceID: source.id
-            )
             try await offlineQueue.enqueue(
                 PIMOfflineWriteOperation(
                     sourceID: source.id,
@@ -845,6 +842,10 @@ public actor PIMContactWriteService {
                     itemTitle: target.displayName,
                     createdAt: now()
                 )
+            )
+            try await removeFromCache(
+                ids: [contact.id, stored?.id, target.id].compactMap { $0 },
+                sourceID: source.id
             )
             return
         }
@@ -858,10 +859,6 @@ public actor PIMContactWriteService {
             guard let offlineQueue,
                   PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
             else { throw error }
-            try await removeFromCache(
-                ids: [contact.id, stored?.id, target.id].compactMap { $0 },
-                sourceID: source.id
-            )
             try await offlineQueue.enqueue(
                 PIMOfflineWriteOperation(
                     sourceID: source.id,
@@ -870,6 +867,10 @@ public actor PIMContactWriteService {
                     itemTitle: target.displayName,
                     createdAt: now()
                 )
+            )
+            try await removeFromCache(
+                ids: [contact.id, stored?.id, target.id].compactMap { $0 },
+                sourceID: source.id
             )
         }
     }

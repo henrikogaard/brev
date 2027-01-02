@@ -265,9 +265,8 @@ struct PIMStoreCacheTests {
             #expect(FileManager.default.fileExists(atPath: url.path))
 
             let keys = ["1", "2"].map { calendar.providerKey + $0 + ".ics" }
-            try await store.saveEvents(
-                keys.map { Self.event($0, in: calendar.id) }, for: Self.sourceID, collectionID: calendar.id
-            )
+            let saved = keys.map { Self.event($0, in: calendar.id) }
+            try await store.saveEvents(saved, for: Self.sourceID, collectionID: calendar.id)
             let file = try Self.fileNumber(url)
             let notifications = NotificationCounter()
             try await notifications.observing(.pimEventsCacheDidChange) {
@@ -282,9 +281,8 @@ struct PIMStoreCacheTests {
             <d:sync-token>
             """)
             let edited = Self.event(keys[0], in: calendar.id, summary: "Edited")
-            let untouched = Self.event(keys[1], in: calendar.id)
             _ = try await service(Transport(body: removal) {
-                try await store.saveEvents([edited, untouched], for: Self.sourceID, collectionID: calendar.id)
+                try await store.saveEvents([edited, saved[1]], for: Self.sourceID, collectionID: calendar.id)
             }).syncNow(sourceID: Self.sourceID)
             #expect(try await store.events(for: Self.sourceID).map(\.summary) == ["Edited"])
         }
@@ -308,7 +306,8 @@ struct PIMStoreCacheTests {
             #expect(FileManager.default.fileExists(atPath: url.path))
 
             let keys = ["1", "2"].map { list.providerKey + $0 + ".ics" }
-            try await store.saveTasks(keys.map { Self.task($0, in: list.id) }, for: Self.sourceID, collectionID: list.id)
+            let saved = keys.map { Self.task($0, in: list.id) }
+            try await store.saveTasks(saved, for: Self.sourceID, collectionID: list.id)
             let file = try Self.fileNumber(url)
             let notifications = NotificationCounter()
             try await notifications.observing(.pimTasksCacheDidChange) {
@@ -322,11 +321,124 @@ struct PIMStoreCacheTests {
             <d:sync-token>
             """)
             let edited = Self.task(keys[0], in: list.id, title: "Edited")
-            let untouched = Self.task(keys[1], in: list.id)
             _ = try await service(Transport(body: removal) {
-                try await store.saveTasks([edited, untouched], for: Self.sourceID, collectionID: list.id)
+                try await store.saveTasks([edited, saved[1]], for: Self.sourceID, collectionID: list.id)
             }).syncNow(sourceID: Self.sourceID)
             #expect(try await store.tasks(for: Self.sourceID).map(\.title) == ["Edited"])
+        }
+    }
+
+    // MARK: - Changes during a sync
+
+    @Test("A full sync keeps what was created, edited or deleted here while it waited, and what waits to be sent")
+    func fullSyncKeepsLocalChanges() async throws {
+        try await Self.withLocalData { localData in
+            let calendar = Self.collection("work", kind: .calendar)
+            let session = try await Session(kind: .calendar, collections: [calendar], localData: localData)
+            let store = JSONPIMEventStore(localDataStore: localData)
+            let pending = Self.event(
+                PIMOfflineWriteOperation.makeOfflinePendingKey(operationID: UUID()), in: calendar.id, summary: "Waiting"
+            )
+            let gone = Self.event(calendar.providerKey + "gone.ics", in: calendar.id, summary: "Gone on the server")
+            let created = Self.event(calendar.providerKey + "new.ics", in: calendar.id, summary: "New")
+            try await store.saveEvents([pending, gone], for: Self.sourceID, collectionID: calendar.id)
+            let service = PIMEventSyncService(
+                coordinator: session.coordinator, collectionStore: session.collectionStore, eventStore: store,
+                cursorStore: JSONPIMSyncCursorStore(localDataStore: localData), credentials: session.credentials,
+                davSync: PIMDAVEventSync(transport: Transport(body: Self.unchangedReport) {
+                    try await store.saveEvents([pending, gone, created], for: Self.sourceID, collectionID: calendar.id)
+                })
+            )
+            #expect(try await service.syncNow(sourceID: Self.sourceID).failures.isEmpty)
+            #expect(try await Set(store.events(for: Self.sourceID).map(\.summary)) == ["Waiting", "New"])
+        }
+    }
+
+    @Test("The next sync asks again for an item that changed here and on the server at the same time")
+    func conflictingAnswerKeepsTheCursor() async throws {
+        try await Self.withLocalData { localData in
+            let list = Self.collection("todo", kind: .tasks)
+            let session = try await Session(kind: .tasks, collections: [list], localData: localData)
+            let store = JSONPIMTaskStore(localDataStore: localData)
+            let cursors = JSONPIMSyncCursorStore(localDataStore: localData)
+            let key = list.providerKey + "1.ics"
+            try await store.saveTasks([Self.task(key, in: list.id)], for: Self.sourceID, collectionID: list.id)
+            try await cursors.saveCursor(.init(collectionID: list.id, token: "old"), for: Self.sourceID)
+            let removal = Self.unchangedReport.replacingOccurrences(of: "<d:sync-token>", with: """
+            <d:response><d:href>\(key)</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response>
+            <d:sync-token>
+            """)
+            let edited = Self.task(key, in: list.id, title: "Edited")
+            let service = PIMTaskSyncService(
+                coordinator: session.coordinator, collectionStore: session.collectionStore, taskStore: store,
+                cursorStore: cursors, credentials: session.credentials,
+                davSync: PIMDAVTaskSync(transport: Transport(body: removal) {
+                    try await store.saveTasks([edited], for: Self.sourceID, collectionID: list.id)
+                })
+            )
+            _ = try await service.syncNow(sourceID: Self.sourceID)
+            #expect(try await store.tasks(for: Self.sourceID).map(\.title) == ["Edited"])
+            #expect(try await cursors.cursor(for: Self.sourceID, collectionID: list.id)?.token == "old")
+            // Nothing changes here during the second sync, so the server decides.
+            _ = try await service.syncNow(sourceID: Self.sourceID)
+            #expect(try await store.tasks(for: Self.sourceID).isEmpty)
+        }
+    }
+
+    @Test("A sync stores nothing for a source that is removed while it waits")
+    func removedSourceStaysRemoved() async throws {
+        try await Self.withLocalData { localData in
+            let book = Self.collection("one", kind: .contacts)
+            let session = try await Session(kind: .contacts, collections: [book], localData: localData)
+            let store = JSONPIMContactStore(localDataStore: localData)
+            let cursors = JSONPIMContactSyncCursorStore(localDataStore: localData)
+            let service = PIMContactSyncService(
+                coordinator: session.coordinator, collectionStore: session.collectionStore, contactStore: store,
+                cursorStore: cursors, credentials: session.credentials,
+                davSync: PIMDAVContactSync(transport: Transport(body: Self.unchangedReport) {
+                    try await session.coordinator.removeSource(id: Self.sourceID, deleteCachedContent: true)
+                })
+            )
+            _ = try await service.syncNow(sourceID: Self.sourceID)
+            #expect(try await session.coordinator.allSources().isEmpty)
+            #expect(await !FileManager.default.fileExists(atPath: store.fileURL(for: Self.sourceID).path))
+            #expect(try await cursors.cursor(for: Self.sourceID, scope: book.id) == nil)
+        }
+    }
+
+    @Test("A change that cannot be queued does not stay in the calendar", arguments: ["create", "update", "delete"])
+    func unqueuedChangeIsNotShown(change: String) async throws {
+        try await Self.withLocalData { localData in
+            let calendar = Self.collection("work", kind: .calendar)
+            let session = try await Session(kind: .calendar, collections: [calendar], localData: localData)
+            let store = JSONPIMEventStore(localDataStore: localData)
+            let saved = Self.event(calendar.providerKey + "1.ics", in: calendar.id, summary: "Saved")
+            try await store.saveEvents([saved], for: Self.sourceID, collectionID: calendar.id)
+            let source = try await session.coordinator.setWriteEnabled(true, for: Self.sourceID)
+            let service = PIMEventWriteService(
+                coordinator: session.coordinator, collectionStore: session.collectionStore, eventStore: store,
+                credentials: session.credentials,
+                davWriter: PIMDAVEventWriter(transport: { _ in throw URLError(.notConnectedToInternet) }),
+                offlineQueue: PIMOfflineWriteQueue(
+                    rootURL: localData.directory(for: "queue"),
+                    willChangeFile: { _ in throw CocoaError(.fileWriteOutOfSpace) }
+                )
+            )
+            await #expect(throws: (any Error).self) {
+                switch change {
+                case "create":
+                    try await service.create(
+                        Self.event("new", in: calendar.id, summary: "New"), in: calendar, source: source
+                    )
+                case "update":
+                    var edited = saved
+                    edited.summary = "Edited"
+                    try await service.update(edited, in: calendar, source: source)
+                default:
+                    try await service.delete(saved, in: calendar, source: source)
+                }
+            }
+            #expect(try await store.events(for: Self.sourceID) == [saved])
         }
     }
 

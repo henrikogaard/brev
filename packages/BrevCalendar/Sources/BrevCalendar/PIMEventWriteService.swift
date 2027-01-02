@@ -296,7 +296,7 @@ public actor PIMEventWriteService {
                 recurrenceDescriptor: Self.resolvedDescriptor(for: draft),
                 seriesMasterItemKey: draft.seriesMasterItemKey
             )
-            try await store(optimistic, in: collection)
+            // Queued first, so the calendar never shows an event that nothing will send.
             try await offlineQueue.enqueue(
                 PIMOfflineWriteOperation(
                     id: operationID,
@@ -307,6 +307,7 @@ public actor PIMEventWriteService {
                     createdAt: now()
                 )
             )
+            try await store(optimistic, in: collection)
             return optimistic
         }
     }
@@ -573,6 +574,7 @@ public actor PIMEventWriteService {
     ) async throws -> PIMEvent {
         var queued = reanchored(target, in: collection)
         queued.syncedAt = now()
+        let before = try await eventStore.events(for: source.id, collectionID: collection.id)
         let record: PIMEvent
         if source.provider == .calDAV, let document = Self.document(for: target, stored: stored) {
             // The queued copy keeps the object the edit started from, so replay can tell the
@@ -588,16 +590,33 @@ public actor PIMEventWriteService {
             record = Self.withResolvedDescriptor(shown)
             try await store(record, in: collection, superseding: supersedingID)
         }
-        try await queue.enqueue(
+        try await enqueue(
             PIMOfflineWriteOperation(
                 sourceID: source.id,
                 payload: .updateEvent(event: queued, collection: collection),
                 localItemID: record.id,
                 itemTitle: record.summary ?? "",
                 createdAt: now()
-            )
+            ),
+            in: queue, orRestore: before, in: collection
         )
         return record
+    }
+
+    /// Queues a change that the calendar already shows. When that fails, nothing would ever send it, so the
+    /// calendar goes back to `before`.
+    private func enqueue(
+        _ operation: PIMOfflineWriteOperation,
+        in queue: PIMOfflineWriteQueue,
+        orRestore before: [PIMEvent],
+        in collection: PIMCollection
+    ) async throws {
+        do {
+            try await queue.enqueue(operation)
+        } catch {
+            try? await eventStore.saveEvents(before, for: operation.sourceID, collectionID: collection.id)
+            throw error
+        }
     }
 
     // MARK: - Order of changes
@@ -988,6 +1007,7 @@ public actor PIMEventWriteService {
         source: PIMSource,
         queue: PIMOfflineWriteQueue
     ) async throws -> PIMEvent {
+        let before = try await eventStore.events(for: source.id, collectionID: collection.id)
         let optimistic = try await applyOptimisticUpdateOccurrence(
             exception,
             originalStart: originalStart,
@@ -995,7 +1015,7 @@ public actor PIMEventWriteService {
             in: collection,
             source: source
         )
-        try await queue.enqueue(
+        try await enqueue(
             PIMOfflineWriteOperation(
                 sourceID: source.id,
                 payload: .updateEventOccurrence(
@@ -1008,7 +1028,8 @@ public actor PIMEventWriteService {
                 originLocalItemID: optimistic.id == resolved.master.id ? nil : resolved.master.id,
                 itemTitle: optimistic.summary ?? resolved.master.summary ?? "",
                 createdAt: now()
-            )
+            ),
+            in: queue, orRestore: before, in: collection
         )
         return optimistic
     }
@@ -1077,13 +1098,14 @@ public actor PIMEventWriteService {
         source: PIMSource,
         queue: PIMOfflineWriteQueue
     ) async throws {
+        let before = try await eventStore.events(for: source.id, collectionID: collection.id)
         try await applyOptimisticDeleteOccurrence(
             originalStart: originalStart,
             resolved: resolved,
             in: collection,
             source: source
         )
-        try await queue.enqueue(
+        try await enqueue(
             PIMOfflineWriteOperation(
                 sourceID: source.id,
                 payload: .deleteEventOccurrence(
@@ -1094,7 +1116,8 @@ public actor PIMEventWriteService {
                 localItemID: resolved.master.id,
                 itemTitle: resolved.master.summary ?? "",
                 createdAt: now()
-            )
+            ),
+            in: queue, orRestore: before, in: collection
         )
     }
 
@@ -1127,7 +1150,6 @@ public actor PIMEventWriteService {
         let payload = PIMOfflineWriteOperation.Payload.deleteEvent(event: target, collection: collection)
         let settled = try await changesSettled(by: payload, sourceID: source.id)
         func enqueueDelete(in queue: PIMOfflineWriteQueue) async throws {
-            try await removeFromCache(ids: ids, sourceID: source.id, collectionID: collection.id)
             try await queue.enqueue(
                 PIMOfflineWriteOperation(
                     sourceID: source.id,
@@ -1137,6 +1159,7 @@ public actor PIMEventWriteService {
                     createdAt: now()
                 )
             )
+            try await removeFromCache(ids: ids, sourceID: source.id, collectionID: collection.id)
         }
         do {
             if let offlineQueue, settled.isEmpty, try await isWaiting(target) {

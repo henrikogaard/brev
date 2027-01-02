@@ -29,6 +29,7 @@ public actor PIMSourceCoordinator {
     private let changeBroadcaster = PIMSourceChangeBroadcaster()
 
     private var sources: [PIMSource.ID: PIMSource]?
+    private var removingSourceIDs: Set<PIMSource.ID> = []
 
     public init(
         store: any PIMSourceStore,
@@ -67,7 +68,8 @@ public actor PIMSourceCoordinator {
 
     /// One source by ID.
     public func source(id: PIMSource.ID) async throws -> PIMSource? {
-        try await loadSources()[id]
+        guard !removingSourceIDs.contains(id) else { return nil }
+        return try await loadSources()[id]
     }
 
     /// Source IDs retained solely for cache reads, excluding every registered source.
@@ -323,6 +325,9 @@ public actor PIMSourceCoordinator {
         deleteCachedContent: Bool
     ) async throws {
         let source = try await requireSource(sourceID)
+        // A sync that is still running must not store anything for this source from here on.
+        removingSourceIDs.insert(sourceID)
+        defer { removingSourceIDs.remove(sourceID) }
         // Mutable data goes first: a retained cache must never resume sync
         // or submit writes for a removed source.
         try await offlineWriteQueue?.clearPendingWrites(for: sourceID)
@@ -352,7 +357,7 @@ public actor PIMSourceCoordinator {
     }
 
     private func requireSource(_ id: PIMSource.ID) async throws -> PIMSource {
-        guard let source = try await loadSources()[id] else {
+        guard let source = try await loadSources()[id], !removingSourceIDs.contains(id) else {
             throw PIMSourceCoordinatorError.unknownSource
         }
         return source
@@ -375,6 +380,11 @@ public actor PIMSourceCoordinator {
         source.statusDetail = detail
         source.updatedAt = now()
         try await store.save(source)
+        // Removed while this was saved, which brought the record back.
+        guard sources?[id] != nil else {
+            try await store.deleteSource(id: id)
+            throw PIMSourceCoordinatorError.unknownSource
+        }
         sources?[id] = source
         changeBroadcaster.emit()
         if !staysConnected { Self.postCacheChangeNotification(for: source.kind) }

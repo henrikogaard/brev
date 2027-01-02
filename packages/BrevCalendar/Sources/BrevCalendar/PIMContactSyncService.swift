@@ -329,6 +329,7 @@ public actor PIMContactSyncService {
                 for: source.id,
                 scope: source.id
             )
+            let cached = try await contactStore.contacts(for: source.id)
             var result = try await runGoogleSync(
                 source: source,
                 cursorToken: cursor?.token,
@@ -341,7 +342,8 @@ public actor PIMContactSyncService {
                 result,
                 for: source,
                 scope: source.id,
-                isFirstSync: cursor == nil,
+                cursor: cursor,
+                cached: cached,
                 scopeFilter: { _ in true }
             )
             summary.syncedScopes += 1
@@ -484,7 +486,8 @@ public actor PIMContactSyncService {
             result,
             for: source,
             scope: collection.id,
-            isFirstSync: cursor == nil,
+            cursor: cursor,
+            cached: cached,
             scopeFilter: { $0.collectionID == collection.id }
         )
     }
@@ -497,7 +500,8 @@ public actor PIMContactSyncService {
         _ result: PIMContactSyncResult,
         for source: PIMSource,
         scope: String,
-        isFirstSync: Bool,
+        cursor: PIMContactSyncCursor?,
+        cached: [PIMContact],
         scopeFilter: (PIMContact) -> Bool
     ) async throws -> (upserted: Int, removed: Int) {
         let all = try await contactStore.contacts(for: source.id)
@@ -506,33 +510,32 @@ public actor PIMContactSyncService {
         let inScope = all.filter(scopeFilter)
         let outOfScope = all.filter { !scopeFilter($0) }
 
-        var mergedInScope: [PIMContact]
-        if result.isFullSnapshot {
-            let kept = Set(result.keptItemKeys)
-            mergedInScope = result.contacts + inScope.filter {
-                kept.contains($0.providerItemKey)
-            }
-        } else {
-            let upsertedKeys = Set(result.contacts.map(\.providerItemKey))
-            let removedKeys = Set(result.removedItemKeys)
-            mergedInScope = inScope.filter {
-                !removedKeys.contains($0.providerItemKey)
-                    && !upsertedKeys.contains($0.providerItemKey)
-            } + result.contacts
+        let local = PIMSyncLocalChanges(before: cached.filter(scopeFilter), now: inScope, key: \.providerItemKey)
+        // The cursor would skip what the provider sent for a contact that changed here, so the next sync asks again.
+        if local.overlap(result.contacts.map(\.providerItemKey) + result.removedItemKeys) {
+            result.nextCursorToken = cursor?.token
         }
+        let incoming = result.contacts.filter { !local.changedKeys.contains($0.providerItemKey) }
+        var mergedInScope = local.kept(from: inScope, result: (
+            isFullSnapshot: result.isFullSnapshot, keptKeys: result.keptItemKeys,
+            upsertedKeys: incoming.map(\.providerItemKey), removedKeys: result.removedItemKeys
+        ))
+        mergedInScope = result.isFullSnapshot ? incoming + mergedInScope : mergedInScope + incoming
         mergedInScope = droppingStaleHrefs(
             in: mergedInScope,
-            incoming: result.contacts
+            incoming: incoming
         )
 
         // An unchanged generation is already on disk. The first one is
         // always written, so an empty address book has a cache too.
-        if mergedInScope != inScope || isFirstSync {
+        try await requireRegistered(source)
+        if mergedInScope != inScope || cursor == nil {
             try await contactStore.saveContacts(
                 outOfScope + mergedInScope,
                 for: source.id
             )
         }
+        try await requireRegistered(source)
         try await cursorStore.saveCursor(
             PIMContactSyncCursor(
                 scope: scope,
@@ -542,6 +545,11 @@ public actor PIMContactSyncService {
             for: source.id
         )
         return (result.contacts.count, result.removedItemKeys.count)
+    }
+
+    /// The user can remove the source while the provider answers. Nothing may be stored for it after that.
+    private func requireRegistered(_ source: PIMSource) async throws {
+        guard try await coordinator.source(id: source.id) != nil else { throw PIMContactSyncServiceError.unknownSource }
     }
 
     /// Google never returns the bytes of a photo. When it has no photo either, the cached bytes
