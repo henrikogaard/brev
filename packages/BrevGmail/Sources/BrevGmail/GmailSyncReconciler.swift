@@ -277,17 +277,21 @@ public final class GmailSyncReconciler: @unchecked Sendable {
         guard missing.count <= configuration.maxDeltaDetails else {
             throw GmailSyncError.historyEventLimitExceeded(limit: configuration.maxDeltaDetails)
         }
-        let needsMetadataBackfill = (current.metadataHeadersVersion < GmailAPIClient.metadataHeadersVersion)
-        if needsMetadataBackfill {
-            let known = changes.removedIDs.union(missing)
-            missing += await ((try? store.messages(accountID: accountID)) ?? [])
-                .map(\.id)
-                .filter { !known.contains($0) }
-                .prefix(configuration.maxInitialMessages)
+        var completesMetadataBackfill = false
+        if current.metadataHeadersVersion < GmailAPIClient.metadataHeadersVersion,
+           let stored = try? await store.messages(accountID: accountID) {
+            let backfill = Self.metadataBackfill(
+                of: stored,
+                excluding: changes.removedIDs.union(missing),
+                from: current.metadataHeadersVersion,
+                limit: configuration.maxInitialMessages
+            )
+            missing += backfill.ids
+            completesMetadataBackfill = backfill.isLast
         }
 
         let context = GmailDeltaContext(
-            pages: pages, changes: changes, historyID: historyID, needsMetadataBackfill: needsMetadataBackfill
+            pages: pages, changes: changes, historyID: historyID, completesMetadataBackfill: completesMetadataBackfill
         )
         var parts = missing.chunked(maxCount: configuration.detailsPerCommit)
         var pending = GmailDeltaPart(messages: relabeled, removedIDs: changes.removedIDs)
@@ -323,6 +327,23 @@ public final class GmailSyncReconciler: @unchecked Sendable {
         return GmailSyncOutcome(state: updated, freshDeliveryIDs: changes.freshDeliveryIDs)
     }
 
+    /// The cached messages whose headers one pass fetches again.
+    ///
+    /// Messages without any headers come first: a list can't show who they are from. An account that is only
+    /// missing those gets them over as many passes as it takes.
+    /// - Returns: The message IDs, and whether the account is up to date after this pass.
+    static func metadataBackfill(
+        of stored: [GmailMessage],
+        excluding known: Set<String>,
+        from version: Int,
+        limit: Int
+    ) -> (ids: [String], isLast: Bool) {
+        let candidates = stored.filter { !known.contains($0.id) }
+        let withoutHeaders = candidates.filter { $0.payload == nil }.map(\.id)
+        let others = version < 1 ? candidates.filter { $0.payload != nil }.map(\.id) : []
+        return (Array((withoutHeaders + others).prefix(limit)), withoutHeaders.count <= limit)
+    }
+
     /// Writes one part of a delta together with the labels it needs. Only the last part moves the cursor.
     private func commit(
         _ part: GmailDeltaPart,
@@ -331,7 +352,7 @@ public final class GmailSyncReconciler: @unchecked Sendable {
         beforeCommit: ([String]?) async throws -> Void
     ) async throws {
         let isLast = position == .end
-        let completesBackfill = isLast && context.needsMetadataBackfill
+        let completesBackfill = isLast && context.completesMetadataBackfill
         let currentLabels = try await store.labels(accountID: accountID)
         let currentLabelByID = Dictionary(uniqueKeysWithValues: currentLabels.map { ($0.id, $0) })
 
@@ -838,7 +859,8 @@ private struct GmailDeltaContext {
     let changes: GmailHistoryChanges
     /// The position that the delta started from.
     let historyID: String
-    let needsMetadataBackfill: Bool
+    /// No message is left without the headers that this version of Brev asks for.
+    let completesMetadataBackfill: Bool
 }
 
 /// Messages of a delta that are written together.

@@ -10,19 +10,19 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
+import BrevDesign
 import Foundation
 import SwiftUI
-import WebKit
 
-/// A file or folder the user picked through the Google Picker (#14).
+/// A file or folder the user chose on Google's page (#14).
 public struct GoogleDrivePick: Sendable, Hashable, Identifiable {
     public let id: String
     public let name: String
     public let mimeType: String
     /// The Drive web link for the attach-as-link flow.
     public let url: String?
-    /// True when the picker was in folder mode and the pick names a
-    /// destination folder rather than a file.
+    /// True when the pick is a folder rather than a file.
     public let isFolder: Bool
 
     public init(
@@ -38,266 +38,66 @@ public struct GoogleDrivePick: Sendable, Hashable, Identifiable {
         self.url = url
         self.isFolder = isFolder
     }
+
+    init(_ file: GoogleDriveClient.File) {
+        self.init(
+            id: file.id, name: file.name, mimeType: file.mimeType, url: file.webViewLink, isFolder: file.isFolder
+        )
+    }
 }
 
-/// What the picker is selecting — files to attach, or a folder to
-/// save into.
-public enum GoogleDrivePickerMode: Sendable {
-    case files
-    case folder
-}
-
-/// Hosts the Google Picker inside a WebKit view (#14, ADR-0006).
+/// The step where the user chooses in Google's own browser sheet (#14, ADR-0006).
 ///
-/// The `drive.file` scope cannot list the user's Drive — the
-/// Google-hosted picker is the supported way to let the user choose
-/// files under that narrow grant. The page loads `api.js` from
-/// Google, receives the account's OAuth token and the build's
-/// developer key, and posts picked documents back through a script
-/// message handler. Tokens never leave the page's JavaScript context
-/// or the log.
-public struct GoogleDrivePickerView {
-    /// Page configuration for one picker presentation.
-    public struct Configuration: Sendable {
-        public let accessToken: String
-        public let developerKey: String
-        public let appID: String
-        public let mode: GoogleDrivePickerMode
+/// The `drive.file` scope cannot list the user's Drive, so Google shows the
+/// files and tells Brev only what was chosen. The sheet opens with this view
+/// and closes if the view goes away.
+struct GoogleDrivePickerView: View {
+    let feature: GoogleDriveFeature
+    let accountID: BrevAccount.ID
+    let mode: GoogleDrivePickerMode
+    /// The only files to show, or empty to show the whole Drive.
+    var fileIDs: [String] = []
+    let onPicked: (GoogleDrivePick) -> Void
+    let onCancel: () -> Void
+    /// Receives a message for the user.
+    let onError: (String) -> Void
+    /// Whether the user has read how to choose a folder by touch.
+    @State private var hintRead = false
 
-        public init(
-            accessToken: String,
-            developerKey: String,
-            appID: String,
-            mode: GoogleDrivePickerMode
-        ) {
-            self.accessToken = accessToken
-            self.developerKey = developerKey
-            self.appID = appID
-            self.mode = mode
+    var body: some View {
+        if mode == .folder, Self.needsFolderHint, !hintRead {
+            GoogleDriveFolderHint { hintRead = true }
+        } else {
+            waiting
         }
     }
 
-    /// The script-message handler name the page posts results to.
-    static let messageHandlerName = "brevDrivePicker"
-
-    private let configuration: Configuration
-    private let onPicked: ([GoogleDrivePick]) -> Void
-    private let onCancel: () -> Void
-    private let onError: (String) -> Void
-
-    public init(
-        configuration: Configuration,
-        onPicked: @escaping ([GoogleDrivePick]) -> Void,
-        onCancel: @escaping () -> Void,
-        onError: @escaping (String) -> Void
-    ) {
-        self.configuration = configuration
-        self.onPicked = onPicked
-        self.onCancel = onCancel
-        self.onError = onError
-    }
-
-    /// The self-contained picker page. Secrets are JSON-encoded so a
-    /// quote inside a token cannot break the script.
-    static func html(configuration: Configuration) -> String {
-        let token = jsonLiteral(configuration.accessToken)
-        let key = jsonLiteral(configuration.developerKey)
-        let appID = jsonLiteral(configuration.appID)
-        let viewJS: String
-        switch configuration.mode {
-        case .files:
-            viewJS =
-                "new google.picker.DocsView(google.picker.ViewId.DOCS)"
-                    + ".setIncludeFolders(false).setSelectFolderEnabled(false)"
-        case .folder:
-            viewJS =
-                "new google.picker.DocsView(google.picker.ViewId.FOLDERS)"
-                    + ".setIncludeFolders(true).setSelectFolderEnabled(true)"
-        }
-        return """
-        <!DOCTYPE html>
-        <html>
-        <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <style>html,body,.picker { height:100%; margin:0; }</style>
-        </head>
-        <body>
-        <script>
-        var oauthToken = \(token);
-        var developerKey = \(key);
-        var appId = \(appID);
-        function report(message) {
-          window.webkit.messageHandlers.\(messageHandlerName)
-            .postMessage({ action: 'error', message: message });
-        }
-        function onApiLoad() {
-          try {
-            gapi.load('picker', { callback: createPicker });
-          } catch (e) { report(String(e)); }
-        }
-        function createPicker() {
-          try {
-            var view = \(viewJS);
-            new google.picker.PickerBuilder()
-              .addView(view)
-              .setOAuthToken(oauthToken)
-              .setDeveloperKey(developerKey)
-              .setAppId(appId)
-              .setCallback(pickerCallback)
-              .build()
-              .setVisible(true);
-          } catch (e) { report(String(e)); }
-        }
-        function pickerCallback(data) {
-          if (data.action === google.picker.Action.PICKED) {
-            var docs = (data.docs || []).map(function (d) {
-              return { id: d.id, name: d.name, mimeType: d.mimeType, url: d.url };
-            });
-            window.webkit.messageHandlers.\(messageHandlerName)
-              .postMessage({ action: 'picked', docs: docs });
-          } else if (data.action === google.picker.Action.CANCEL) {
-            window.webkit.messageHandlers.\(messageHandlerName)
-              .postMessage({ action: 'cancel' });
-          }
-        }
-        </script>
-        <script src="https://apis.google.com/js/api.js?onload=onApiLoad"></script>
-        </body>
-        </html>
-        """
-    }
-
-    /// JSON-encodes a Swift string for safe inline JavaScript.
-    static func jsonLiteral(_ value: String) -> String {
-        guard let data = try? JSONEncoder().encode(value),
-              let literal = String(data: data, encoding: .utf8)
-        else { return "\"\"" }
-        return literal
-    }
-
-    /// What a picker script message means for the sheet.
-    enum MessageOutcome: Equatable {
-        case picked([GoogleDrivePick])
-        case cancelled
-        case failed(String)
-    }
-
-    /// Parses a script message into picks, cancel, or an error string.
-    static func handle(
-        message: [String: Any]
-    ) -> MessageOutcome {
-        guard let action = message["action"] as? String else {
-            return .failed(String(localized: "Google Drive sent an answer Brev can't read.", bundle: .module))
-        }
-        switch action {
-        case "picked":
-            let docs = (message["docs"] as? [[String: Any]]) ?? []
-            let picks = docs.compactMap { doc -> GoogleDrivePick? in
-                guard let id = doc["id"] as? String,
-                      let name = doc["name"] as? String,
-                      let mimeType = doc["mimeType"] as? String
-                else { return nil }
-                return GoogleDrivePick(
-                    id: id,
-                    name: name,
-                    mimeType: mimeType,
-                    url: doc["url"] as? String
-                )
-            }
-            return .picked(picks)
-        case "cancel":
-            return .cancelled
-        case "error":
-            return .failed(
-                (message["message"] as? String)
-                    ?? String(localized: "Google Drive couldn't show your files.", bundle: .module)
-            )
-        default:
-            return .failed(String(localized: "Google Drive sent an answer Brev can't read.", bundle: .module))
-        }
-    }
-
-    public func makeCoordinator() -> Coordinator {
-        Coordinator(
-            onPicked: onPicked,
-            onCancel: onCancel,
-            onError: onError
-        )
-    }
-
-    /// Routes script messages to the view's callbacks.
-    public final class Coordinator: NSObject, WKScriptMessageHandler {
-        private let onPicked: ([GoogleDrivePick]) -> Void
-        private let onCancel: () -> Void
-        private let onError: (String) -> Void
-
-        init(
-            onPicked: @escaping ([GoogleDrivePick]) -> Void,
-            onCancel: @escaping () -> Void,
-            onError: @escaping (String) -> Void
-        ) {
-            self.onPicked = onPicked
-            self.onCancel = onCancel
-            self.onError = onError
-        }
-
-        public func userContentController(
-            _ userContentController: WKUserContentController,
-            didReceive message: WKScriptMessage
-        ) {
-            guard message.name == GoogleDrivePickerView.messageHandlerName,
-                  let body = message.body as? [String: Any]
-            else { return }
-            switch GoogleDrivePickerView.handle(message: body) {
-            case .picked(let picks):
-                onPicked(picks)
-            case .cancelled:
-                onCancel()
-            case .failed(let error):
-                onError(error)
-            }
-        }
-    }
-
-    func makeWebView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.userContentController.add(
-            context.coordinator,
-            name: Self.messageHandlerName
-        )
-        let webView = WKWebView(frame: .zero, configuration: config)
-        #if canImport(AppKit)
-        webView.setValue(false, forKey: "drawsBackground")
+    /// With a pointer, one click chooses a folder on Google's page. With a
+    /// finger, a tap opens the folder, and only touch and hold chooses it.
+    private static var needsFolderHint: Bool {
+        #if os(iOS)
+        true
+        #else
+        false
         #endif
-        webView.loadHTMLString(
-            Self.html(configuration: configuration),
-            // The picker requires a real HTTPS origin to resolve its
-            // resources and honor the OAuth token.
-            baseURL: URL(string: "https://drive.google.com")
-        )
-        return webView
-    }
-}
-
-#if canImport(AppKit)
-extension GoogleDrivePickerView: NSViewRepresentable {
-    public typealias Context = NSViewRepresentableContext<GoogleDrivePickerView>
-
-    public func makeNSView(context: Context) -> WKWebView {
-        makeWebView(context: context)
     }
 
-    public func updateNSView(_ nsView: WKWebView, context: Context) {}
-}
-#else
-extension GoogleDrivePickerView: UIViewRepresentable {
-    public typealias Context = UIViewRepresentableContext<GoogleDrivePickerView>
-
-    public func makeUIView(context: Context) -> WKWebView {
-        makeWebView(context: context)
+    private var waiting: some View {
+        BrevLoadingState(String(localized: "Waiting for Google…", bundle: .module))
+            .task {
+                do {
+                    let pick = try await feature.pick(accountID: accountID, mode: mode, fileIDs: fileIDs)
+                    guard !Task.isCancelled else { return }
+                    onPicked(pick)
+                } catch {
+                    guard !Task.isCancelled, !(error is CancellationError) else { return }
+                    if error as? GoogleDrivePickerError == .cancelled {
+                        onCancel()
+                    } else {
+                        onError((error as? LocalizedError)?.errorDescription
+                            ?? String(localized: "Couldn't connect to Google Drive.", bundle: .module).explained(by: error))
+                    }
+                }
+            }
     }
-
-    public func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
-#endif

@@ -47,8 +47,7 @@ final class GoogleDriveOperationLifetime {
             return false
         }
         guard requireGrant else { return true }
-        let enabled = await feature.isEnabled(accountID: accountID)
-        guard isCurrent(token), isValid() else { return false }
+        let enabled = feature.isEnabled(accountID: accountID)
         if !enabled { onAccessLost(true) }
         return enabled
     }

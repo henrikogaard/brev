@@ -1628,8 +1628,59 @@ struct GmailAPIBackendTests {
         #expect(try await store.cachedBody(accountID: Self.account.id, messageID: recent.id) == nil)
         #expect(try await store.cachedRawSource(accountID: Self.account.id, messageID: old.id) == nil)
         #expect(try await store.cachedAttachment(accountID: Self.account.id, attachmentID: "gmail-attachment:old:part") == nil)
-        #expect(try await store.message(accountID: Self.account.id, messageID: old.id)?.payload == nil)
-        #expect(try await store.message(accountID: Self.account.id, messageID: recent.id)?.payload == nil)
+        for id in [old.id, recent.id] {
+            let stored = try await store.message(accountID: Self.account.id, messageID: id)
+            #expect(stored?.payload?.body == nil)
+            #expect(stored?.payload?.parts.isEmpty == true)
+        }
+    }
+
+    @Test("messages keep their sender and subject when retention removes their content")
+    func retentionKeepsSenderAndSubject() async throws {
+        let source = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        let old = Self.message(
+            id: "old", threadID: "thread", labels: ["INBOX"],
+            payload: GmailMessagePart(
+                mimeType: "multipart/mixed",
+                headers: [
+                    GmailMessageHeader(name: "FROM", value: "Maya <maya@example.org>"),
+                    GmailMessageHeader(name: "Subject", value: "Cabin weekend"),
+                    GmailMessageHeader(name: "X-Private-Trace", value: "trace")
+                ],
+                parts: [GmailMessagePart(
+                    partID: "0", mimeType: "text/plain", body: GmailMessageBody(data: Self.base64URL("Hello"))
+                )]
+            ),
+            internalDate: "0"
+        )
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(Self.snapshot(messages: [old]))
+        let transport = StubGmailTransport(
+            labels: [GmailLabel(id: "INBOX", name: "Inbox", type: "system")], messages: [old]
+        )
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+
+        try await backend.applyRetention(
+            policies: ["INBOX": FolderBodyRetention(days: 90, keepsBodies: true)],
+            sourceID: source, keepingMessageIDs: []
+        )
+
+        let stored = try #require(try await store.message(accountID: Self.account.id, messageID: old.id)?.payload)
+        #expect(stored.parts.isEmpty)
+        #expect(stored.headers.map(\.name) == ["FROM", "Subject"])
+        let anchor = ConversationMember(
+            sourceID: source,
+            header: MessageHeader(
+                id: "newest", threadID: "thread", folderID: "INBOX",
+                from: Correspondent(email: "sender@example.org"), subject: "Re: Cabin weekend", snippet: "", date: Date()
+            ),
+            folderGeneration: 1
+        )
+        let provider = try #require(backend.extensionService(CachedConversationProviding.self))
+        let member = try #require(try await provider.cachedConversation(around: anchor, includeSpamAndTrash: false)
+            .members.first { $0.header.id == old.id })
+        #expect(member.header.from.email == "maya@example.org")
+        #expect(member.header.subject == "Cabin weekend")
     }
 
     @Test("uses raw-source and attachment caches before transport fetches")

@@ -25,13 +25,14 @@ public enum GoogleDriveAttachResult: Sendable, Equatable {
 }
 
 /// The compose-side Google Drive sheet (#14): opt-in on first use,
-/// the Google-hosted picker, then an explicit attach-as-file or
+/// Google's own page for choosing, then an explicit attach-as-file or
 /// attach-as-link choice (with an export-format choice for Google
 /// Workspace documents).
 struct GoogleDriveAttachSheet: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
+    private let accountID: BrevAccount.ID
     private let feature: GoogleDriveFeature
     /// Carries out the user's choice: the download, the export or the link.
     /// The sheet stays until it is done, so the message can't be sent without it.
@@ -45,6 +46,7 @@ struct GoogleDriveAttachSheet: View {
         feature: GoogleDriveFeature,
         onAttach: @escaping (GoogleDriveAttachResult) async -> Void
     ) {
+        accountID = account.id
         self.feature = feature
         self.onAttach = onAttach
         _model = State(initialValue: GoogleDriveAttachModel(accountID: account.id, feature: feature))
@@ -54,33 +56,23 @@ struct GoogleDriveAttachSheet: View {
         GoogleDriveSheetChrome(title: String(localized: "Attach from Google Drive", bundle: .module)) {
             GoogleDriveStep(problem: model.errorMessage) { content }
         }
-        .task { await model.start() }
         .onDisappear { attaching?.cancel() }
     }
 
     @ViewBuilder
     private var content: some View {
         switch model.step {
-        case .starting:
-            BrevLoadingState(String(localized: "Opening Google Drive…", bundle: .module))
         case .optIn:
-            GoogleDriveOptInPrompt(isEnabling: feature.isEnabling) {
-                Task { await model.enable() }
-            }
+            GoogleDriveOptInPrompt { model.enable() }
         case .picking:
-            if let accessToken = model.accessToken {
-                GoogleDrivePickerView(
-                    configuration: .init(
-                        accessToken: accessToken,
-                        developerKey: feature.pickerDeveloperKey,
-                        appID: feature.pickerAppID,
-                        mode: .files
-                    ),
-                    onPicked: { model.picked($0) },
-                    onCancel: { dismiss() },
-                    onError: { model.pickerFailed($0) }
-                )
-            }
+            GoogleDrivePickerView(
+                feature: feature,
+                accountID: accountID,
+                mode: .files,
+                onPicked: { model.picked($0) },
+                onCancel: { dismiss() },
+                onError: { model.pickerFailed($0) }
+            )
         case .chosen(let pick):
             if attaching == nil {
                 GoogleDriveChosenFile(pick: pick, onChoose: attach) { model.pickAgain() }

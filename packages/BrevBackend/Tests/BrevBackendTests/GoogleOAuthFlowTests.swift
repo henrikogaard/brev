@@ -136,6 +136,67 @@ struct GoogleOAuthFlowTests {
         ])
     }
 
+    @Test("choosing in Drive asks for drive.file alone and opens Google's file chooser", arguments: [
+        (GoogleDrivePickerMode.files, []), (.files, ["f1", "f2"]), (.folder, []),
+    ])
+    @MainActor
+    func drivePickerURL(mode: GoogleDrivePickerMode, fileIDs: [String]) {
+        let url = GoogleOAuthFlow(clientID: "cid", clientSecret: "csec").buildDrivePickerURL(
+            GoogleDrivePickerRequest(accountEmail: "user@gmail.com", mode: mode, fileIDs: fileIDs),
+            state: "s", pkce: PKCECodePair(), redirectURI: "http://127.0.0.1:49152/oauth2redirect"
+        )
+        let items = Dictionary(
+            uniqueKeysWithValues: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
+                .map { ($0.name, $0.value ?? "") }
+        )
+        #expect(url.host == "accounts.google.com")
+        #expect(items["scope"] == "https://www.googleapis.com/auth/drive.file")
+        #expect(items["prompt"] == "consent")
+        #expect(items["trigger_onepick"] == "true")
+        #expect(items["login_hint"] == "user@gmail.com")
+        #expect(items["redirect_uri"] == "http://127.0.0.1:49152/oauth2redirect")
+        #expect(items["access_type"] == nil)
+        #expect(items["file_ids"] == (fileIDs.isEmpty ? nil : "f1,f2"))
+        #expect(items["allow_folder_selection"] == (mode == .folder ? "true" : nil))
+        #expect(items["mimetypes"] == (mode == .folder ? "application/vnd.google-apps.folder" : nil))
+    }
+
+    @Test("the chosen files are read from Google's callback")
+    func driveSelection() throws {
+        let base = "http://127.0.0.1:49152/oauth2redirect?state=s"
+        let selection = try GoogleOAuthFlow.extractDriveSelection(
+            from: #require(URL(string: base + "&code=abc&picked_file_ids=f_1,..%2Froot,f-2")), expectedState: "s"
+        )
+        #expect(selection.code == "abc")
+        #expect(selection.fileIDs == ["f_1", "f-2"])
+
+        #expect(throws: GoogleDrivePickerError.nothingChosen) {
+            try GoogleOAuthFlow.extractDriveSelection(from: #require(URL(string: base + "&code=abc")), expectedState: "s")
+        }
+        #expect(throws: GoogleOAuthFlowError.stateMismatch) {
+            try GoogleOAuthFlow.extractDriveSelection(
+                from: #require(URL(string: base + "&code=abc&picked_file_ids=f1")), expectedState: "other"
+            )
+        }
+    }
+
+    @Test("access to the chosen files needs the Drive permission and keeps its expiry")
+    func driveAccess() throws {
+        let now = Date(timeIntervalSince1970: 1000)
+        let access = try GoogleOAuthFlow.decodeDriveAccess(from: Data(
+            #"{"access_token":"tok","expires_in":60,"scope":"https://www.googleapis.com/auth/drive.file"}"#.utf8
+        ), now: now)
+        #expect(access.token == "tok")
+        #expect(access.expiresAt == Date(timeIntervalSince1970: 1060))
+
+        #expect(throws: GoogleDrivePickerError.accessNotGranted) {
+            try GoogleOAuthFlow.decodeDriveAccess(from: Data(#"{"access_token":"tok","scope":"openid"}"#.utf8))
+        }
+        #expect(throws: GoogleOAuthFlowError.self) {
+            try GoogleOAuthFlow.decodeDriveAccess(from: Data(#"{"error":"x"}"#.utf8))
+        }
+    }
+
     @Test("authorization URL uses the Google authorization endpoint")
     @MainActor
     func authorizationURLUsesGoogleEndpoint() {

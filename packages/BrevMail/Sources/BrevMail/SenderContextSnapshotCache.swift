@@ -12,6 +12,7 @@
 
 import BrevBackend
 import Foundation
+import Observation
 
 #if os(macOS)
 struct SenderContextCacheKey: Hashable, Sendable {
@@ -26,12 +27,28 @@ struct SenderContextCacheKey: Hashable, Sendable {
     }
 }
 
+/// Counts the changes to mail in this app. What the Sender tab remembers about a sender
+/// from before the last change is shown at once, but read again.
+@Observable
+@MainActor
+final class SenderContextFreshness {
+    static let shared = SenderContextFreshness()
+
+    private(set) var revision = 0
+
+    /// A message was moved, deleted, marked or received.
+    func mailDidChange() {
+        revision += 1
+    }
+}
+
 final class SenderContextSnapshotCache: @unchecked Sendable {
     static let shared = SenderContextSnapshotCache()
 
     private struct Entry: Sendable {
         let snapshot: SenderContextSnapshot
         let insertedAt: Date
+        let revision: Int
     }
 
     private let lock = NSLock()
@@ -69,13 +86,20 @@ final class SenderContextSnapshotCache: @unchecked Sendable {
         cachedValueSynchronously(for: key, now: now)
     }
 
+    /// Whether the mail is unchanged since this sender was read.
+    func isCurrent(_ key: SenderContextCacheKey, revision: Int) -> Bool {
+        lock.withLock { entries[key]?.revision == revision }
+    }
+
+    /// - Parameter revision: The `SenderContextFreshness` revision from before the mail was read.
     func insert(
         _ snapshot: SenderContextSnapshot,
         for key: SenderContextCacheKey,
+        revision: Int = 0,
         now: Date = Date()
     ) async {
         lock.withLock {
-            entries[key] = Entry(snapshot: snapshot, insertedAt: now)
+            entries[key] = Entry(snapshot: snapshot, insertedAt: now, revision: revision)
             touchLocked(key)
             while entries.count > capacity, let oldest = recency.first {
                 removeLocked(oldest)

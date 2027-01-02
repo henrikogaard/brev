@@ -17,21 +17,21 @@ import Observation
 
 /// Orchestrates the event-attachment save flow (#14).
 ///
-/// The model owns every awaited phase — eligibility, opt-in, access
-/// token, Picker authorization, metadata, download or export — so the
-/// sheet only renders `phase` and calls synchronous start/cancel
+/// The model owns every awaited phase — eligibility, opt-in, Picker
+/// authorization, metadata, download or export — so the sheet only
+/// renders `phase` and calls synchronous start/cancel
 /// actions. Each phase carries the operation token it started with: a
 /// cancelled, superseded, or finished flow can neither start the next
 /// provider call nor publish state.
 @Observable
 @MainActor
 final class GoogleDriveEventSaveModel {
-    /// What the sheet renders. The access token lives in the phase, so
-    /// leaving the picker drops it with the rest of the state.
+    /// What the sheet renders.
     enum Phase: Equatable {
         case intent
         case optIn
-        case picking(accessToken: String)
+        /// Google's page is open.
+        case picking
         case working
         case exportChoice([GoogleDriveExportFormat])
         case saving
@@ -41,7 +41,7 @@ final class GoogleDriveEventSaveModel {
     let attachment: PIMEventAttachment
     let accountID: BrevAccount.ID
     let feature: GoogleDriveFeature
-    let files: (any DriveFileServing)?
+    let files: any DriveFileServing
     /// The staged bytes, shared by reference with the save sheet.
     let payload: GoogleDriveStagedPayload
     var isValid: () -> Bool
@@ -52,7 +52,6 @@ final class GoogleDriveEventSaveModel {
     private(set) var authorizedFileID: String?
     private(set) var pickerOperationToken: Int?
     private var metadata: GoogleDriveClient.File?
-    private var pickerAccessToken: String?
     private let lifetime = GoogleDriveOperationLifetime()
 
     init(
@@ -83,14 +82,7 @@ final class GoogleDriveEventSaveModel {
               url.fragment == nil,
               let host = url.host?.lowercased()
         else { return nil }
-        let validID: (String) -> Bool = {
-            !$0.isEmpty && $0.unicodeScalars.allSatisfy {
-                ($0.value >= 48 && $0.value <= 57)
-                    || ($0.value >= 65 && $0.value <= 90)
-                    || ($0.value >= 97 && $0.value <= 122)
-                    || $0.value == 95 || $0.value == 45
-            }
-        }
+        let validID = GoogleDriveClient.isValidFileID
         guard let encodedPath = URLComponents(string: string)?.percentEncodedPath
         else { return nil }
         let pathComponents = encodedPath.components(separatedBy: "/")
@@ -173,8 +165,8 @@ final class GoogleDriveEventSaveModel {
         }
     }
 
-    /// Records a Picker failure without provider detail.
-    func reportPickerFailure(pickerToken: Int? = nil) {
+    /// Stops after Google's page failed, with a message for the user.
+    func reportPickerFailure(_ message: String? = nil, pickerToken: Int? = nil) {
         guard let token = pickerToken ?? pickerOperationToken,
               token == pickerOperationToken,
               lifetime.isCurrent(token),
@@ -184,9 +176,8 @@ final class GoogleDriveEventSaveModel {
         payload.clear()
         metadata = nil
         authorizedFileID = nil
-        pickerAccessToken = nil
         pickerOperationToken = nil
-        errorMessage = Self.genericPreparationFailure
+        errorMessage = message ?? Self.genericPreparationFailure
         phase = .intent
     }
 
@@ -196,7 +187,6 @@ final class GoogleDriveEventSaveModel {
         payload.clear()
         metadata = nil
         authorizedFileID = nil
-        pickerAccessToken = nil
         pickerOperationToken = nil
         errorMessage = nil
         phase = .finished
@@ -213,17 +203,8 @@ final class GoogleDriveEventSaveModel {
         }
         guard await validate(token: token, requireGrant: false) else { return }
         guard lifetime.isCurrent(token), isValid() else { return }
-        let enabled = await feature.isEnabled(accountID: accountID)
-        guard lifetime.isCurrent(token), isValid() else { return }
-        guard await validate(token: token, requireGrant: false),
-              lifetime.isCurrent(token),
-              isValid()
-        else { return }
-        if enabled {
-            guard await validate(token: token, requireGrant: true) else {
-                return
-            }
-            await loadPicker(token: token)
+        if feature.isEnabled(accountID: accountID) {
+            openPicker(token: token)
         } else {
             phase = .optIn
         }
@@ -262,9 +243,6 @@ final class GoogleDriveEventSaveModel {
         }
         guard lifetime.isCurrent(token), isValid() else {
             throw CancellationError()
-        }
-        guard let files else {
-            throw GoogleDriveEventSaveError.serviceUnavailable
         }
         let file = try await files.metadata(
             fileID: fileID,
@@ -320,9 +298,6 @@ final class GoogleDriveEventSaveModel {
                   GoogleDriveExportFormats.options(for: file.mimeType)
                   .contains(exportFormat)
             else { throw GoogleDriveEventSaveError.exportChoiceRequired }
-            guard let files else {
-                throw GoogleDriveEventSaveError.serviceUnavailable
-            }
             guard await validate(token: token, requireGrant: true),
                   lifetime.isCurrent(token),
                   isValid()
@@ -348,9 +323,6 @@ final class GoogleDriveEventSaveModel {
                 sourceFileID: fileID
             )
             return
-        }
-        guard let files else {
-            throw GoogleDriveEventSaveError.serviceUnavailable
         }
         guard await validate(token: token, requireGrant: true),
               lifetime.isCurrent(token),
@@ -379,65 +351,14 @@ final class GoogleDriveEventSaveModel {
               lifetime.isCurrent(token),
               isValid()
         else { return }
-        do {
-            try await feature.enable(accountID: accountID)
-        } catch {
-            guard lifetime.isCurrent(token), isValid() else { return }
-            errorMessage = Self.genericEnableFailure
-            return
-        }
-        guard await validate(token: token, requireGrant: false),
-              lifetime.isCurrent(token),
-              isValid()
-        else { return }
-        let enabled = await feature.isEnabled(accountID: accountID)
-        guard lifetime.isCurrent(token), isValid(), enabled else { return }
-        guard lifetime.isCurrent(token), isValid() else { return }
-        await loadPicker(token: token)
+        feature.enable(accountID: accountID)
+        openPicker(token: token)
     }
 
-    private func loadPicker(token: Int) async {
-        guard await validate(token: token, requireGrant: true) else { return }
-        guard lifetime.isCurrent(token), isValid() else { return }
-        let canPresentPicker = await feature.canPresentPicker(
-            accountID: accountID
-        )
-        guard lifetime.isCurrent(token), isValid() else { return }
-        guard canPresentPicker else {
-            guard lifetime.isCurrent(token) else { return }
-            errorMessage = String(
-                localized: "This version of Brev can't show your Google Drive files.",
-                bundle: .module
-            )
-            return
-        }
-        guard await validate(token: token, requireGrant: true) else { return }
-        guard lifetime.isCurrent(token), isValid(),
-              let provider = feature.accessToken
-        else { return }
-        do {
-            let resolved = try await provider(accountID)
-            // The token is only adopted once it still belongs to this
-            // operation and the source/grant are unchanged.
-            guard lifetime.isCurrent(token),
-                  await validate(token: token, requireGrant: true)
-            else { return }
-            guard lifetime.isCurrent(token), isValid() else { return }
-            pickerOperationToken = token
-            errorMessage = nil
-            pickerAccessToken = resolved
-            phase = .picking(accessToken: resolved)
-        } catch {
-            guard lifetime.isCurrent(token), isValid() else { return }
-            if error as? GoogleDriveClient.DriveError == .authenticationRequired {
-                resetAfterAccessLoss(eligible: true)
-                return
-            }
-            errorMessage = String(
-                localized: "Google Drive didn't give Brev access to this file.",
-                bundle: .module
-            )
-        }
+    private func openPicker(token: Int) {
+        errorMessage = nil
+        pickerOperationToken = token
+        phase = .picking
     }
 
     private func handlePick(
@@ -492,10 +413,10 @@ final class GoogleDriveEventSaveModel {
 
     private func resetAfterAccessLoss(eligible: Bool) {
         lifetime.cancel()
+        feature.disable(accountID: accountID)
         payload.clear()
         metadata = nil
         authorizedFileID = nil
-        pickerAccessToken = nil
         pickerOperationToken = nil
         phase = eligible ? .optIn : .intent
         errorMessage = eligible
@@ -517,10 +438,8 @@ final class GoogleDriveEventSaveModel {
         } else {
             errorMessage = Self.genericPreparationFailure
         }
-        if let pickerAccessToken {
-            phase = .picking(accessToken: pickerAccessToken)
-            pickerOperationToken = token
-        }
+        pickerOperationToken = nil
+        phase = .intent
     }
 
     private static var genericPreparationFailure: String {
@@ -530,19 +449,12 @@ final class GoogleDriveEventSaveModel {
         )
     }
 
-    private static var genericEnableFailure: String {
-        String(
-            localized: "Google Drive couldn't be turned on for this account.",
-            bundle: .module
-        )
-    }
-
     /// The event flow's own allowlist: folders, shortcuts, and Google
     /// types Brev cannot export are rejected here, not globally.
     private static func validateDownloadable(
         _ metadata: GoogleDriveClient.File
     ) throws {
-        guard metadata.mimeType != "application/vnd.google-apps.folder",
+        guard !metadata.isFolder,
               !metadata.isShortcut
         else { throw GoogleDriveEventSaveError.unsupportedFile }
         guard !metadata.isWorkspaceDocument

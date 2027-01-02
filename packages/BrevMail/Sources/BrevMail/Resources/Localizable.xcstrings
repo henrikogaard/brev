@@ -5091,6 +5091,17 @@
         }
       }
     },
+    "Choose a folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg en mappe"
+          }
+        }
+      }
+    },
     "Choose a folder for the attachments" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9848,6 +9859,17 @@
         }
       }
     },
+    "Google asks for your permission every time. You choose on Google's page, and Brev never sees the rest of your Drive." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google ber om tillatelse hver gang. Du velger på Googles side, og Brev ser aldri resten av Disken din."
+          }
+        }
+      }
+    },
     "Google Drive" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9855,17 +9877,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Google Disk"
-          }
-        }
-      }
-    },
-    "Google Drive couldn't be turned on for this account." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Google Disk kunne ikke slås på for denne kontoen."
           }
         }
       }
@@ -9892,34 +9903,6 @@
         }
       }
     },
-    "Google Drive couldn't show your files." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Google Drive couldn't show your files."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Google Disk kunne ikke vise filene dine."
-          }
-        }
-      }
-    },
-    "Google Drive didn't give Brev access to this file." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Google Disk ga ikke Brev tilgang til denne filen."
-          }
-        }
-      }
-    },
     "Google Drive isn't available right now. Restart Brev and try again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9938,40 +9921,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Google Disk returnerte en annen fil enn det valgte vedlegget."
-          }
-        }
-      }
-    },
-    "Google Drive sent an answer Brev can't read." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Google Drive sent an answer Brev can't read."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Google Disk sendte et svar Brev ikke kan lese."
-          }
-        }
-      }
-    },
-    "Google asks for your permission first. You choose each file yourself, and Brev never sees the rest of your Drive." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Google asks for your permission first. You choose each file yourself, and Brev never sees the rest of your Drive."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Google ber om tillatelse først. Du velger hver fil selv, og Brev ser aldri resten av Disken din."
           }
         }
       }
@@ -14269,6 +14218,17 @@
         }
       }
     },
+    "On Google's page, touch and hold a folder, then tap the blue button. If you have no folders, make one in Google Drive first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trykk og hold på en mappe på Googles side, og trykk så på den blå knappen. Har du ingen mapper, må du lage en i Google Disk først."
+          }
+        }
+      }
+    },
     "On this Mac" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -14511,6 +14471,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Åpne kontakt"
+          }
+        }
+      }
+    },
+    "Open Google Drive" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åpne Google Disk"
           }
         }
       }
@@ -21634,17 +21605,6 @@
         }
       }
     },
-    "This version of Brev can't show your Google Drive files." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Denne versjonen av Brev kan ikke vise filene dine i Google Disk."
-          }
-        }
-      }
-    },
     "This version of Brev can't sign in with Google. Use an app password instead." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -22097,23 +22057,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Slå på AI …"
-          }
-        }
-      }
-    },
-    "Turn On Google Drive" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Turn On Google Drive"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Slå på Google Disk"
           }
         }
       }

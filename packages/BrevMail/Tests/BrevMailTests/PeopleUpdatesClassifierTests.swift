@@ -412,6 +412,39 @@ struct PeopleUpdatesClassifierTests {
         #expect(keyboardRows.map(\.id) == ["today-parent"])
     }
 
+    @Test("bulk actions on a closed conversation reach its older messages in the same folder")
+    func bulkActionsReachTheWholeClosedConversation() {
+        func message(_ id: String, thread: String, folder: String = "inbox", age: TimeInterval) -> MessageHeader {
+            MessageHeader(
+                id: id, threadID: thread, folderID: folder,
+                from: Correspondent(name: "Maya", email: "maya@example.com"),
+                subject: "Cabin weekend", snippet: "", date: Date(timeIntervalSince1970: 1_700_000_000 - age)
+            )
+        }
+        let newest = message("newest", thread: "cabin", age: 0)
+        let older = message("older", thread: "cabin", age: 60)
+        let sent = message("sent", thread: "cabin", folder: "sent", age: 120)
+        let other = message("other", thread: "other", age: 180)
+        let all = [newest, older, sent, other]
+        let snapshot = MessageListPresentationSnapshot(
+            headers: [newest, other], pinnedMessageIDs: [], groupByDate: false, collapsedDateSectionIDs: [],
+            sourceHeaders: all, filteredUngroupedHeaders: all, navigationHeaders: all,
+            sourceID: Self.source, groupsThreads: true
+        )
+        func targets(_ selection: Set<String>, grouped: Bool = true, open: Set<String> = []) -> Set<String> {
+            PeopleUpdatesListLayoutPolicy.bulkTargetIDs(
+                for: selection, in: snapshot, groupsThreads: grouped, expandedThreadIDs: open
+            )
+        }
+
+        #expect(targets(["newest"]) == ["newest", "older"])
+        #expect(targets(["newest"], open: ["cabin"]) == ["newest"])
+        #expect(targets(["newest"], grouped: false) == ["newest"])
+        #expect(targets(["other"]) == ["other"])
+        // A message that is gone stays in, so the action can say that the selection changed.
+        #expect(targets(["missing"]) == ["missing"])
+    }
+
     @Test("Sender overrides persist across reloads and take precedence over heuristics")
     func senderOverridesPersistAndWin() {
         let suite = "PeopleUpdatesOverride-\(UUID().uuidString)"

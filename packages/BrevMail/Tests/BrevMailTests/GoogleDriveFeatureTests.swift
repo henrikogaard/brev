@@ -21,9 +21,6 @@ import Testing
 @Suite("GoogleDriveFeature")
 @MainActor
 struct GoogleDriveFeatureTests {
-    private nonisolated static let driveScope =
-        "https://www.googleapis.com/auth/drive.file"
-
     private nonisolated static func account(
         backendIdentifier: String =
             BrevAccount.gmailAPIBackendIdentifier
@@ -33,17 +30,6 @@ struct GoogleDriveFeatureTests {
             displayName: "User",
             emailAddress: "user@gmail.com",
             backendIdentifier: backendIdentifier
-        )
-    }
-
-    private nonisolated static func configuration(
-        scopes: Set<String>
-    ) -> GoogleOAuthAccountConfiguration {
-        GoogleOAuthAccountConfiguration(
-            subject: "sub",
-            email: "user@gmail.com",
-            grantedScopes: scopes,
-            platform: .macOS
         )
     }
 
@@ -61,88 +47,81 @@ struct GoogleDriveFeatureTests {
         )
     }
 
-    @Test("isEnabled reads the stored granted scopes")
-    func enablementFromScopes() async {
-        let feature = GoogleDriveFeature { _ in
-            Self.configuration(scopes: [Self.driveScope])
-        }
-        #expect(await feature.isEnabled(accountID: "acct1"))
+    /// Answers a file's metadata and records which access was used.
+    private actor Drive {
+        private(set) var authorizations: [String?] = []
+        private let status: Int
 
-        let disabled = GoogleDriveFeature { _ in
-            Self.configuration(scopes: ["openid"])
-        }
-        #expect(await !disabled.isEnabled(accountID: "acct1"))
+        init(status: Int = 200) { self.status = status }
 
-        let missing = GoogleDriveFeature { _ in nil }
-        #expect(await !missing.isEnabled(accountID: "acct1"))
+        func answer(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+            authorizations.append(request.value(forHTTPHeaderField: "Authorization"))
+            let json = #"{"id":"f1","name":"Plan","mimeType":"application/vnd.google-apps.folder","webViewLink":"https://drive.google.com/f1"}"#
+            let response = HTTPURLResponse(
+                url: request.url ?? URL(fileURLWithPath: "/"), statusCode: status, httpVersion: nil, headerFields: nil
+            )
+            return try (Data(json.utf8), #require(response))
+        }
     }
 
-    @Test("the picker needs the grant plus developer key and app ID")
-    func pickerReadiness() async {
-        let ready = GoogleDriveFeature(
-            configuration: { _ in
-                Self.configuration(scopes: [Self.driveScope])
-            },
-            pickerDeveloperKey: "key",
-            pickerAppID: "123"
+    private func feature(drive: Drive, picker: @escaping GoogleDriveFeature.Picker) -> GoogleDriveFeature {
+        GoogleDriveFeature(
+            configuration: { $0 == "acct1" ? GoogleDriveSaveTestAccount.configuration : nil },
+            client: GoogleDriveClient(transport: { try await drive.answer($0) }),
+            picker: picker
         )
-        #expect(await ready.canPresentPicker(accountID: "acct1"))
-
-        let noKey = GoogleDriveFeature(
-            configuration: { _ in
-                Self.configuration(scopes: [Self.driveScope])
-            },
-            pickerDeveloperKey: "",
-            pickerAppID: "123"
-        )
-        #expect(await !noKey.canPresentPicker(accountID: "acct1"))
     }
 
-    @Test("enable runs the coordinator and clears the error")
-    func enableRunsCoordinator() async throws {
-        final class Recorder: @unchecked Sendable {
-            var accountIDs: [String] = []
+    @Test("a choice opens the account's own Drive and reads the file with the access Google gave")
+    func pick() async throws {
+        let drive = Drive()
+        var requests: [GoogleDrivePickerRequest] = []
+        let feature = feature(drive: drive) { request in
+            requests.append(request)
+            return GoogleDriveSelection(fileIDs: ["f1"], accessToken: "drive-only", expiresAt: .distantFuture)
         }
-        let recorder = Recorder()
-        let feature = GoogleDriveFeature(
-            configuration: { _ in nil },
-            enablement: { accountID in
-                recorder.accountIDs.append(accountID)
-            }
-        )
 
-        try await feature.enable(accountID: "acct1")
+        let pick = try await feature.pick(accountID: "acct1", mode: .folder, fileIDs: ["f1"])
 
-        #expect(recorder.accountIDs == ["acct1"])
-        #expect(feature.lastError == nil)
-        #expect(!feature.isEnabling)
+        #expect(requests == [GoogleDrivePickerRequest(accountEmail: "user@gmail.com", mode: .folder, fileIDs: ["f1"])])
+        #expect(pick == GoogleDrivePick(
+            id: "f1", name: "Plan", mimeType: "application/vnd.google-apps.folder",
+            url: "https://drive.google.com/f1", isFolder: true
+        ))
+        #expect(await drive.authorizations == ["Bearer drive-only"])
     }
 
-    @Test("a declined opt-in surfaces the error and keeps Drive off")
-    func enableFailure() async {
-        struct Declined: LocalizedError {
-            var errorDescription: String? { "Declined" }
+    @Test("expired access and other accounts never reach Google Drive")
+    func accessIsLimited() async {
+        let drive = Drive()
+        let feature = feature(drive: drive) { _ in
+            GoogleDriveSelection(fileIDs: ["f1"], accessToken: "old", expiresAt: .distantPast)
         }
-        let feature = GoogleDriveFeature(
-            configuration: { _ in nil },
-            enablement: { _ in throw Declined() }
-        )
 
-        await #expect(throws: Declined.self) {
-            try await feature.enable(accountID: "acct1")
+        await #expect(throws: GoogleDriveClient.DriveError.authenticationRequired) {
+            try await feature.pick(accountID: "acct1", mode: .files)
         }
-        #expect(feature.lastError == "Declined")
-        #expect(!feature.isEnabling)
-    }
-
-    @Test("a session without an enablement coordinator cannot opt in")
-    func missingCoordinator() async {
-        let feature = GoogleDriveFeature { _ in nil }
-
+        await #expect(throws: GoogleDriveClient.DriveError.authenticationRequired) {
+            try await feature.files.download(fileID: "f1", accountID: "acct2")
+        }
         await #expect(throws: MailBackendError.self) {
-            try await feature.enable(accountID: "acct1")
+            try await feature.pick(accountID: "acct2", mode: .files)
         }
-        #expect(feature.lastError != nil)
+        #expect(await drive.authorizations.isEmpty)
+    }
+
+    @Test("a closed page and an empty answer are told apart", arguments: [true, false])
+    func nothingChosen(isCancelled: Bool) async {
+        let drive = Drive()
+        let feature = feature(drive: drive) { _ in
+            if isCancelled { throw GoogleDrivePickerError.cancelled }
+            return GoogleDriveSelection(fileIDs: [], accessToken: "token", expiresAt: .distantFuture)
+        }
+
+        await #expect(throws: isCancelled ? GoogleDrivePickerError.cancelled : .nothingChosen) {
+            try await feature.pick(accountID: "acct1", mode: .files)
+        }
+        #expect(await drive.authorizations.isEmpty)
     }
 
     @Test("cancellation during token lookup prevents the client request")
@@ -195,118 +174,5 @@ struct GoogleDriveFeatureTests {
             _ = try await pending.value
         }
         #expect(requests.count == 0)
-    }
-}
-
-/// Picker-page coverage (#14): generated HTML carries the token, key,
-/// app ID and view mode; script messages parse into picks, cancel, or
-/// errors.
-@Suite("GoogleDrivePickerView")
-struct GoogleDrivePickerViewTests {
-    private static func configuration(
-        mode: GoogleDrivePickerMode = .files
-    ) -> GoogleDrivePickerView.Configuration {
-        .init(
-            accessToken: "tok",
-            developerKey: "devkey",
-            appID: "12345",
-            mode: mode
-        )
-    }
-
-    @Test("the page embeds credentials and loads api.js")
-    func htmlContents() {
-        let html = GoogleDrivePickerView.html(
-            configuration: Self.configuration()
-        )
-
-        #expect(html.contains("apis.google.com/js/api.js"))
-        #expect(html.contains(#""tok""#))
-        #expect(html.contains(#""devkey""#))
-        #expect(html.contains(#""12345""#))
-        #expect(html.contains("ViewId.DOCS"))
-        #expect(html.contains("setOAuthToken"))
-        #expect(html.contains("setDeveloperKey"))
-        #expect(html.contains("setAppId"))
-    }
-
-    @Test("folder mode selects folders instead of files")
-    func folderMode() {
-        let html = GoogleDrivePickerView.html(
-            configuration: Self.configuration(mode: .folder)
-        )
-
-        #expect(html.contains("ViewId.FOLDERS"))
-        #expect(html.contains("setSelectFolderEnabled(true)"))
-    }
-
-    @Test("tokens with quotes cannot break the script")
-    func tokenEscaping() {
-        let html = GoogleDrivePickerView.html(
-            configuration: .init(
-                accessToken: #"tok"en"#,
-                developerKey: "k",
-                appID: "1",
-                mode: .files
-            )
-        )
-
-        // JSONEncoder escapes the inner quote, so the page carries
-        // "tok\"en" — a literal the script can still parse.
-        #expect(html.contains(#""tok\"en""#))
-    }
-
-    @Test("picked messages decode into picks")
-    func pickedMessage() {
-        let outcome = GoogleDrivePickerView.handle(message: [
-            "action": "picked",
-            "docs": [
-                [
-                    "id": "f1",
-                    "name": "Report.pdf",
-                    "mimeType": "application/pdf",
-                    "url": "https://drive.google.com/file/d/f1",
-                ],
-            ],
-        ])
-
-        guard case .picked(let picks) = outcome else {
-            Issue.record("expected picked")
-            return
-        }
-        #expect(picks.count == 1)
-        #expect(picks[0].id == "f1")
-        #expect(picks[0].name == "Report.pdf")
-    }
-
-    @Test("cancel and error messages map to their outcomes")
-    func cancelAndError() {
-        #expect(
-            GoogleDrivePickerView.handle(message: ["action": "cancel"])
-                == .cancelled
-        )
-        #expect(
-            GoogleDrivePickerView.handle(
-                message: ["action": "error", "message": "boom"]
-            ) == .failed("boom")
-        )
-        #expect(
-            GoogleDrivePickerView.handle(message: ["bogus": true])
-                == .failed("Google Drive sent an answer Brev can't read.")
-        )
-    }
-
-    @Test("picked docs missing required fields are dropped")
-    func malformedDocs() {
-        let outcome = GoogleDrivePickerView.handle(message: [
-            "action": "picked",
-            "docs": [["id": "f1"], ["name": "x"]],
-        ])
-
-        guard case .picked(let picks) = outcome else {
-            Issue.record("expected picked")
-            return
-        }
-        #expect(picks.isEmpty)
     }
 }

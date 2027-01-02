@@ -19,27 +19,39 @@ import SwiftUI
 /// Asked before the first Drive action (#14).
 ///
 /// Nothing goes to Google Drive until the user agrees. Agreeing opens Google's
-/// own sign-in, which adds `drive.file` to what the account allows.
+/// own page, which asks for `drive.file` and shows the files to choose from.
 struct GoogleDriveOptInPrompt: View {
-    /// Google's sign-in is open.
-    let isEnabling: Bool
     let onEnable: () -> Void
 
     var body: some View {
-        if isEnabling {
-            BrevLoadingState(String(localized: "Waiting for Google…", bundle: .module))
-        } else {
-            BrevEmptyState(
-                title: String(localized: "Use your Google Drive files", bundle: .module),
-                message: String(
-                    localized: "Google asks for your permission first. You choose each file yourself, and Brev never sees the rest of your Drive.",
-                    bundle: .module
-                ),
-                systemImage: "externaldrive.badge.plus",
-                actionTitle: String(localized: "Turn On Google Drive", bundle: .module).askingFirst,
-                onAction: onEnable
-            )
-        }
+        BrevEmptyState(
+            title: String(localized: "Use your Google Drive files", bundle: .module),
+            message: String(
+                localized: "Google asks for your permission every time. You choose on Google's page, and Brev never sees the rest of your Drive.",
+                bundle: .module
+            ),
+            systemImage: "externaldrive.badge.plus",
+            actionTitle: String(localized: "Open Google Drive", bundle: .module).askingFirst,
+            onAction: onEnable
+        )
+    }
+}
+
+/// Says how to choose a folder by touch, before Google's page covers the sheet.
+struct GoogleDriveFolderHint: View {
+    let onContinue: () -> Void
+
+    var body: some View {
+        BrevEmptyState(
+            title: String(localized: "Choose a folder", bundle: .module),
+            message: String(
+                localized: "On Google's page, touch and hold a folder, then tap the blue button. If you have no folders, make one in Google Drive first.",
+                bundle: .module
+            ),
+            systemImage: "folder",
+            actionTitle: String(localized: "Open Google Drive", bundle: .module).askingFirst,
+            onAction: onContinue
+        )
     }
 }
 

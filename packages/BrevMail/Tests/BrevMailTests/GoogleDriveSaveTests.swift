@@ -48,7 +48,7 @@ struct GoogleDriveSaveTests {
             let payload = GoogleDriveStagedPayload(
                 filename: "Agenda.pdf", mimeType: "application/pdf", bytes: Data([1]), sourceFileID: "original"
             )
-            let model = GoogleDriveSaveModel(accountID: "acct1", payload: payload, feature: Self.enabledFeature())
+            let model = GoogleDriveSaveModel(accountID: "acct1", payload: payload, feature: .testing())
             let view = ProgressView()
                 .frame(width: 560, height: 420)
                 .modifier(GoogleDriveConflictAlert(model: model))
@@ -98,7 +98,7 @@ struct GoogleDriveSaveTests {
                                                fileURL: FileManager.default.temporaryDirectory
                                                    .appendingPathComponent(UUID().uuidString))
         let files = RecordingDriveFiles(metadata: .init(id: "new", name: "note.txt", mimeType: "text/plain"))
-        let model = GoogleDriveSaveModel(accountID: "acct1", payload: payload, files: files, feature: Self.enabledFeature())
+        let model = GoogleDriveSaveModel(accountID: "acct1", payload: payload, files: files, feature: .testing())
         model.start()
         await waitUntil { model.pickerOperationToken != nil }
         model.pickedFolder(.init(id: "folder", name: "Folder", mimeType: "application/vnd.google-apps.folder", isFolder: true),
@@ -186,7 +186,7 @@ struct GoogleDriveSaveTests {
                 bytes: Data([1])
             ),
             files: files,
-            feature: Self.enabledFeature()
+            feature: .testing()
         )
         let folder = GoogleDrivePick(
             id: "folder-1",
@@ -221,7 +221,7 @@ struct GoogleDriveSaveTests {
                 sourceFileID: "source"
             ),
             files: files,
-            feature: Self.enabledFeature()
+            feature: .testing()
         )
         await #expect(throws: GoogleDriveSaveError.cannotReplaceSource) {
             try await model.upload(folderID: "folder-1", replacing: "source")
@@ -253,7 +253,7 @@ struct GoogleDriveSaveTests {
                 bytes: Data([1])
             ),
             files: files,
-            feature: Self.enabledFeature()
+            feature: .testing()
         )
         let folder = GoogleDrivePick(
             id: "folder-1",
@@ -294,7 +294,7 @@ struct GoogleDriveSaveTests {
                 bytes: Data([1])
             ),
             files: files,
-            feature: Self.enabledFeature(),
+            feature: .testing(),
             onSaved: { savedFileID = $0.id }
         )
         let folder = GoogleDrivePick(
@@ -339,7 +339,7 @@ struct GoogleDriveSaveTests {
                 bytes: Data([1])
             ),
             files: files,
-            feature: Self.enabledFeature()
+            feature: .testing()
         )
         let folder = GoogleDrivePick(
             id: "folder-1",
@@ -364,24 +364,38 @@ struct GoogleDriveSaveTests {
         #expect(model.payload.bytes == nil)
     }
 
+    @Test("cancelling a conflict waits for the user instead of opening Google again")
+    func cancelledConflict() async {
+        let conflict = GoogleDriveClient.File(id: "brev-copy", name: "Agenda.pdf", mimeType: "application/pdf")
+        let files = RecordingDriveFiles(metadata: conflict, conflict: conflict)
+        let model = GoogleDriveSaveModel(
+            accountID: "acct1",
+            payload: GoogleDriveStagedPayload(filename: "Agenda.pdf", mimeType: "application/pdf", bytes: Data([1])),
+            files: files, feature: .testing()
+        )
+        model.start()
+        await waitUntil { model.pickerOperationToken != nil }
+        model.pickedFolder(.init(id: "folder", name: "Events", mimeType: "application/vnd.google-apps.folder", isFolder: true))
+        await waitUntil { model.phase == .conflict(conflict) }
+
+        model.cancelConflict()
+
+        #expect(model.phase == .retry)
+        #expect(model.conflict == nil && model.errorMessage == nil && model.pickerOperationToken == nil)
+        #expect(model.payload.isStaged)
+        #expect(await files.counts().create == 0)
+    }
+
     @Test("Losing Drive access before or during a folder lookup returns to opt-in", arguments: [false, true])
     func revokedFolderGrant(duringLookup: Bool) async throws {
-        let grant = GoogleDriveSaveTestGrant()
-        await grant.enable()
         let gate = duringLookup ? GoogleDriveSaveTestGate() : nil
         let files = RecordingDriveFiles(
             metadata: GoogleDriveClient.File(id: "file", name: "Agenda.pdf", mimeType: "application/pdf"),
             lookupGate: gate
         )
         let payload = GoogleDriveStagedPayload(filename: "Agenda.pdf", mimeType: "application/pdf", bytes: Data([1]))
-        let model = GoogleDriveSaveModel(
-            accountID: "acct1", payload: payload, files: files,
-            feature: GoogleDriveFeature(
-                configuration: { _ in await grant.configuration() },
-                enablement: { _ in await grant.enable() },
-                accessToken: { _ in "token" }, pickerDeveloperKey: "key", pickerAppID: "app"
-            )
-        )
+        let feature = GoogleDriveFeature.testing()
+        let model = GoogleDriveSaveModel(accountID: "acct1", payload: payload, files: files, feature: feature)
         let folder = GoogleDrivePick(id: "folder", name: "Events", mimeType: "application/vnd.google-apps.folder", isFolder: true)
         model.start()
         await waitUntil { model.pickerOperationToken != nil }
@@ -389,10 +403,10 @@ struct GoogleDriveSaveTests {
         if let gate {
             model.pickedFolder(folder, pickerToken: firstToken)
             await gate.waitUntilEntered()
-            await grant.revoke()
+            feature.disable(accountID: "acct1")
             await gate.release()
         } else {
-            await grant.revoke()
+            feature.disable(accountID: "acct1")
             model.pickedFolder(folder, pickerToken: firstToken)
         }
         await waitUntil { model.phase != .working }
@@ -424,7 +438,7 @@ struct GoogleDriveSaveTests {
             uploadError: grantRejected ? .authenticationRequired : .invalidResponse
         )
         let payload = GoogleDriveStagedPayload(filename: "Agenda.pdf", mimeType: "application/pdf", bytes: Data([1]))
-        let model = GoogleDriveSaveModel(accountID: "acct1", payload: payload, files: files, feature: Self.enabledFeature())
+        let model = GoogleDriveSaveModel(accountID: "acct1", payload: payload, files: files, feature: .testing())
         model.start()
         await waitUntil { model.pickerOperationToken != nil }
         model.pickedFolder(GoogleDrivePick(
@@ -436,8 +450,8 @@ struct GoogleDriveSaveTests {
             #expect(model.pickerOperationToken == nil)
             #expect(model.errorMessage == GoogleDriveClient.DriveError.authenticationRequired.errorDescription)
         } else {
-            #expect(model.phase == .picking(accessToken: "token"))
-            #expect(model.pickerOperationToken != nil)
+            #expect(model.phase == .retry)
+            #expect(model.pickerOperationToken == nil)
         }
         #expect(model.progress == nil && payload.isStaged)
         #expect(await files.counts().create == 1)
@@ -461,7 +475,7 @@ struct GoogleDriveSaveTests {
                 bytes: Data([1])
             ),
             files: files,
-            feature: Self.enabledFeature()
+            feature: .testing()
         )
         await #expect(throws: GoogleDriveSaveTestFailure.failed) {
             try await model.upload(folderID: "folder-1", replacing: nil)
@@ -470,7 +484,7 @@ struct GoogleDriveSaveTests {
         #expect(await files.counts().create == 2)
     }
 
-    @Test("an upload error returns the shared flow to a retryable picker")
+    @Test("an upload error keeps the file and waits for Try Again")
     func orchestratedUploadErrorIsRetryable() async {
         let files = RecordingDriveFiles(
             metadata: GoogleDriveClient.File(
@@ -489,7 +503,7 @@ struct GoogleDriveSaveTests {
             accountID: "acct1",
             payload: payload,
             files: files,
-            feature: Self.enabledFeature()
+            feature: .testing()
         )
         let folder = GoogleDrivePick(
             id: "folder-1",
@@ -503,10 +517,12 @@ struct GoogleDriveSaveTests {
         model.pickedFolder(folder, pickerToken: model.pickerOperationToken)
         await waitUntil { model.errorMessage != nil }
 
-        #expect(model.phase == .picking(accessToken: "token"))
+        #expect(model.phase == .retry)
         #expect(model.errorMessage == "Google Drive couldn't save this file. Try again.")
-        #expect(model.pickerOperationToken != nil)
+        #expect(model.pickerOperationToken == nil)
         #expect(payload.bytes == Data([1]))
+        model.start()
+        await waitUntil { model.pickerOperationToken != nil }
         model.pickedFolder(folder, pickerToken: model.pickerOperationToken)
         await waitUntil { model.phase == .finished }
 
@@ -537,7 +553,7 @@ struct GoogleDriveSaveTests {
             accountID: "acct1",
             payload: payload,
             files: files,
-            feature: Self.enabledFeature()
+            feature: .testing()
         )
         let progressCallbacks = GoogleDriveProgressCounter()
         let pending = Task {
@@ -574,7 +590,7 @@ struct GoogleDriveSaveTests {
                 bytes: Data([2])
             ),
             files: files,
-            feature: Self.enabledFeature()
+            feature: .testing()
         )
         let retried = try await freshModel.upload(
             folderID: "folder-1",
@@ -582,17 +598,6 @@ struct GoogleDriveSaveTests {
         )
         #expect(retried.id == "new")
         #expect(await files.counts().create == 2)
-    }
-
-    private static func enabledFeature() -> GoogleDriveFeature {
-        GoogleDriveFeature(configuration: { _ in
-            GoogleOAuthAccountConfiguration(
-                subject: "subject",
-                email: "user@gmail.com",
-                grantedScopes: [GoogleDriveClient.scope],
-                platform: .macOS
-            )
-        }, accessToken: { _ in "token" }, pickerDeveloperKey: "key", pickerAppID: "app")
     }
 
     private func waitUntil(

@@ -303,6 +303,7 @@ private struct SenderContextTabPane: View {
     @State private var senderPanelState: SenderContextPanelState = .idle
     @State private var loadBox = SenderContextLoadBox()
     private let senderContextCache = SenderContextSnapshotCache.shared
+    private let freshness = SenderContextFreshness.shared
 
     private static let loadingPlaceholderDelayNanoseconds: UInt64 = 120_000_000
 
@@ -362,6 +363,7 @@ private struct SenderContextTabPane: View {
             selectedHeader?.id ?? "none",
             sourceID?.accountID ?? "no-account",
             sourceID?.mailboxID ?? "no-mailbox",
+            String(freshness.revision),
         ]
         .joined(separator: "|")
     }
@@ -424,19 +426,24 @@ private struct SenderContextTabPane: View {
             sourceID: cacheSourceID,
             senderEmail: selectedHeader.from.email
         )
-        if let cached = await senderContextCache.value(for: cacheKey) {
+        let revision = freshness.revision
+        let cached = await senderContextCache.value(for: cacheKey)
+        if let cached {
+            let isCurrent = senderContextCache.isCurrent(cacheKey, revision: revision)
             let next = SenderContextPanelState.loaded(
                 selectedHeader,
                 cached.replacingSelectedIdentity(selectedHeader)
             )
             // Already rendered synchronously on frame 0; avoid a redundant body pass.
-            if loadBox.cachedRenderState?.headerID == selectedHeader.id,
+            if isCurrent,
+               loadBox.cachedRenderState?.headerID == selectedHeader.id,
                loadBox.cachedRenderState?.state == next {
                 return
             }
             loadBox.cachedRenderState = (selectedHeader.id, next)
             if senderPanelState != next { senderPanelState = next }
-            return
+            // Mail has changed since: what is shown stays until the new answer is here.
+            if isCurrent { return }
         }
 
         let now = Date()
@@ -461,7 +468,7 @@ private struct SenderContextTabPane: View {
 
         let placeholderTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: Self.loadingPlaceholderDelayNanoseconds)
-            guard !Task.isCancelled, loadBox.generation == generation else { return }
+            guard !Task.isCancelled, loadBox.generation == generation, cached == nil else { return }
             let loading = SenderContextPanelState.loading(selectedHeader)
             if senderPanelState != loading {
                 senderPanelState = loading
@@ -487,7 +494,9 @@ private struct SenderContextTabPane: View {
         guard !Task.isCancelled, generation == loadBox.generation else { return }
 
         if case .success(let snapshot) = result {
-            await senderContextCache.insert(snapshot, for: cacheKey)
+            await senderContextCache.insert(snapshot, for: cacheKey, revision: revision)
+        } else if cached != nil {
+            return
         }
 
         let next = SenderContextPanelStatePolicy.state(

@@ -774,7 +774,7 @@ struct UnifiedInboxListView: View {
             )
             .deleteMailAlert(
                 isPresented: $isBulkPermanentDeletePresented,
-                item: isBulkPermanentDeletePresented ? deleteConfirmation(for: selectedItems) : nil,
+                item: isBulkPermanentDeletePresented ? deleteConfirmation(for: bulkTargetItems) : nil,
                 confirmation: { $0 },
                 onDelete: { _ in deleteSelectionForGood() }
             )
@@ -1483,6 +1483,14 @@ struct UnifiedInboxListView: View {
         items.filter { selectedItemIDs.contains($0.id) }
     }
 
+    /// The checked messages, with the older ones of each closed conversation. Snooze and Done find
+    /// the rest of a conversation themselves and use `selectedItems`.
+    private var bulkTargetItems: [UnifiedInboxItem] {
+        guard !selectedItemIDs.isEmpty else { return [] }
+        let ids = presentationSnapshot.bulkTargetIDs(for: selectedItemIDs, expandedThreadKeys: expandedThreadKeys)
+        return items.filter { ids.contains($0.id) }
+    }
+
     private var showsPaneUnreadCount: Bool {
         smartView == nil && savedSearchTitle == nil && !isCrossAccountFolderSearch
     }
@@ -1740,7 +1748,7 @@ struct UnifiedInboxListView: View {
                 guard !blocksFiling(selected) else { return }
                 performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .move))
                 navigation.presentedSheet = .moveTo(
-                    messageIDs: selected.map(\.header.id),
+                    messageIDs: bulkTargetItems.map(\.header.id),
                     sourceID: moveSourceID,
                     currentFolderID: singleCurrentFolderID(for: selected)
                 )
@@ -1877,7 +1885,7 @@ struct UnifiedInboxListView: View {
             Button(String(localized: "move.menu", bundle: .module)) {
                 guard !blocksFiling(selectedItems) else { return }
                 navigation.presentedSheet = .moveTo(
-                    messageIDs: selectedItems.map(\.header.id),
+                    messageIDs: bulkTargetItems.map(\.header.id),
                     sourceID: moveSourceID,
                     currentFolderID: singleCurrentFolderID(for: selectedItems)
                 )
@@ -3999,23 +4007,24 @@ struct UnifiedInboxListView: View {
     }
 
     private func bulkSetRead(_ isRead: Bool) async {
-        await setRead(isRead, for: selectedItems)
+        await setRead(isRead, for: bulkTargetItems)
     }
 
     private func bulkSetFlag(_ isFlagged: Bool) async {
-        await setFlagged(isFlagged, for: selectedItems)
+        // One flag is enough to find a conversation again, but Unflag has to clear them all.
+        await setFlagged(isFlagged, for: isFlagged ? selectedItems : bulkTargetItems)
     }
 
     private func bulkArchive() async {
-        await archive(selectedItems)
+        await archive(bulkTargetItems)
     }
 
     private func bulkMove(to destination: Folder) async {
-        await move(selectedItems, to: destination)
+        await move(bulkTargetItems, to: destination)
     }
 
     private func bulkDelete() async {
-        await delete(selectedItems)
+        await delete(bulkTargetItems)
     }
 
     private func setRead(_ isRead: Bool, for targetItems: [UnifiedInboxItem]) async {
@@ -4226,7 +4235,7 @@ struct UnifiedInboxListView: View {
 
     /// After the question that says the selected messages can't be brought back.
     private func deleteSelectionForGood() {
-        Task { await delete(selectedItems, confirmedPermanent: true) }
+        Task { await delete(bulkTargetItems, confirmedPermanent: true) }
     }
 
     private func delete(_ targetItems: [UnifiedInboxItem], confirmedPermanent: Bool = false) async {

@@ -65,7 +65,7 @@ public protocol DriveFileServing: Sendable {
 }
 
 /// Adapts the stateless `GoogleDriveClient` to the account-scoped
-/// seam by resolving the account's access token per call.
+/// seam by resolving the account's Drive access per call.
 public struct GoogleDriveFileService: DriveFileServing {
     private let client: GoogleDriveClient
     private let accessToken: @Sendable (BrevAccount.ID) async throws -> String
@@ -176,53 +176,72 @@ public struct GoogleDriveFileService: DriveFileServing {
     }
 }
 
+/// The access Google gave with the user's last choice, per account. It lives
+/// in memory only and is gone when it expires or Brev quits.
+actor GoogleDriveAccessStore {
+    private var access: [BrevAccount.ID: (token: String, expiresAt: Date)] = [:]
+
+    func set(_ selection: GoogleDriveSelection, for accountID: BrevAccount.ID) {
+        access[accountID] = (selection.accessToken, selection.expiresAt)
+    }
+
+    func token(for accountID: BrevAccount.ID, now: Date = Date()) throws -> String {
+        guard let current = access[accountID], current.expiresAt > now else {
+            throw GoogleDriveClient.DriveError.authenticationRequired
+        }
+        return current.token
+    }
+}
+
 /// Observable owner of the Google Drive attachment feature (#14).
 ///
-/// Drive stays disabled until the user invokes a Drive action; the
-/// first invocation runs the account's OAuth re-authorization with the
-/// `drive.file` scope unioned into the grant — the same verified
-/// swap the PIM feature enablement uses, so a declined or partial
-/// grant changes nothing. Enablement state is read from the account's
-/// stored granted scopes, never a separate flag, so revoking the grant
-/// outside Brev degrades the feature honestly on the next call.
+/// Nothing goes to Google Drive until the user agrees in Brev. Each choice
+/// then opens Google's own page, which asks for `drive.file` alone and gives
+/// Brev short-lived access to what was chosen. That access is separate from
+/// the account's stored mail grant and never changes it.
 @Observable
 @MainActor
 public final class GoogleDriveFeature {
-    /// Whether an opt-in authorization is in flight.
-    public private(set) var isEnabling = false
-    /// Last actionable failure, surfaced inline by the sheets.
-    public private(set) var lastError: String?
+    /// Opens Google's page and returns what the user chose.
+    public typealias Picker = @MainActor (GoogleDrivePickerRequest) async throws -> GoogleDriveSelection
 
     private let configuration:
         @Sendable (BrevAccount.ID) async -> GoogleOAuthAccountConfiguration?
-    private let enablement:
-        ((BrevAccount.ID) async throws -> Void)?
-    /// Resolves the account's raw access token for the Google-hosted
-    /// picker page; nil when the session has no Google token provider.
-    public let accessToken:
-        (@Sendable (BrevAccount.ID) async throws -> String)?
-    /// The account-scoped file operations; nil when the session has no
-    /// Google token provider (demo mode, IMAP-only).
-    public let files: (any DriveFileServing)?
-    /// The picker credentials Tuist injects from the build environment;
-    /// empty when the build has no Google API key configured.
-    public let pickerDeveloperKey: String
-    public let pickerAppID: String
+    private let picker: Picker?
+    private let access: GoogleDriveAccessStore
+    /// The file operations on what the user chose.
+    public let files: any DriveFileServing
+    /// The accounts the user has agreed to use Drive with since Brev started.
+    private var enabledAccountIDs: Set<BrevAccount.ID> = []
 
-    public init(
+    /// - Parameters:
+    ///   - configuration: The stored Google sign-in of an account.
+    ///   - client: Talks to Google Drive.
+    ///   - picker: Opens Google's page; nil where Brev can't show it.
+    public convenience init(
         configuration: @escaping @Sendable (BrevAccount.ID) async -> GoogleOAuthAccountConfiguration?,
-        enablement: ((BrevAccount.ID) async throws -> Void)? = nil,
-        accessToken: (@Sendable (BrevAccount.ID) async throws -> String)? = nil,
-        files: (any DriveFileServing)? = nil,
-        pickerDeveloperKey: String = "",
-        pickerAppID: String = ""
+        client: GoogleDriveClient = GoogleDriveClient(),
+        picker: Picker? = nil
+    ) {
+        let access = GoogleDriveAccessStore()
+        self.init(
+            configuration: configuration,
+            files: GoogleDriveFileService(client: client) { try await access.token(for: $0) },
+            access: access,
+            picker: picker
+        )
+    }
+
+    init(
+        configuration: @escaping @Sendable (BrevAccount.ID) async -> GoogleOAuthAccountConfiguration?,
+        files: any DriveFileServing,
+        access: GoogleDriveAccessStore = GoogleDriveAccessStore(),
+        picker: Picker? = nil
     ) {
         self.configuration = configuration
-        self.enablement = enablement
-        self.accessToken = accessToken
         self.files = files
-        self.pickerDeveloperKey = pickerDeveloperKey
-        self.pickerAppID = pickerAppID
+        self.access = access
+        self.picker = picker
     }
 
     /// Whether the account is a Gmail API account — the only accounts
@@ -239,44 +258,42 @@ public final class GoogleDriveFeature {
         await configuration(accountID) != nil
     }
 
-    /// Whether the account's stored grant already covers
-    /// `drive.file`. Reads the persisted configuration each call so
-    /// a revoked or re-scoped grant is reflected immediately.
-    public func isEnabled(accountID: BrevAccount.ID) async -> Bool {
-        await configuration(accountID)?.grantedScopes
-            .contains(GoogleDriveClient.scope) == true
+    /// Whether the user has agreed to open Google Drive for the account.
+    public func isEnabled(accountID: BrevAccount.ID) -> Bool {
+        enabledAccountIDs.contains(accountID)
     }
 
-    /// Whether the picker can render — the OAuth grant plus the
-    /// developer key and app ID the Picker API requires.
-    public func canPresentPicker(accountID: BrevAccount.ID) async -> Bool {
-        await isEnabled(accountID: accountID)
-            && !pickerDeveloperKey.isEmpty
-            && !pickerAppID.isEmpty
+    /// Records that the user agreed. Google asks for its own permission next.
+    public func enable(accountID: BrevAccount.ID) {
+        enabledAccountIDs.insert(accountID)
     }
 
-    /// Runs the Drive opt-in: a fresh OAuth authorization that unions
-    /// `drive.file` into the account's grant. Cancellation or a
-    /// partial grant throws before anything is stored.
-    public func enable(accountID: BrevAccount.ID) async throws {
-        isEnabling = true
-        defer { isEnabling = false }
-        do {
-            guard let enablement else {
-                throw MailBackendError.backendSpecific(
-                    message: String(
-                        localized:
-                        "Google Drive isn't available right now. Restart Brev and try again.",
-                        bundle: .module
-                    )
+    /// Asks again next time, because Google no longer accepts Brev's access.
+    public func disable(accountID: BrevAccount.ID) {
+        enabledAccountIDs.remove(accountID)
+    }
+
+    /// Opens Google's page and returns the file or folder the user chose.
+    /// - Parameter fileIDs: The only files to show, or empty to show the whole Drive.
+    public func pick(
+        accountID: BrevAccount.ID,
+        mode: GoogleDrivePickerMode,
+        fileIDs: [String] = []
+    ) async throws -> GoogleDrivePick {
+        guard let picker, let account = await configuration(accountID) else {
+            throw MailBackendError.backendSpecific(
+                message: String(
+                    localized: "Google Drive isn't available right now. Restart Brev and try again.",
+                    bundle: .module
                 )
-            }
-            try await enablement(accountID)
-            lastError = nil
-        } catch {
-            lastError = (error as? LocalizedError)?.errorDescription
-                ?? String(localized: "Couldn't connect to Google Drive.", bundle: .module).explained(by: error)
-            throw error
+            )
         }
+        let selection = try await picker(
+            GoogleDrivePickerRequest(accountEmail: account.email, mode: mode, fileIDs: fileIDs)
+        )
+        try Task.checkCancellation()
+        guard let fileID = selection.fileIDs.first else { throw GoogleDrivePickerError.nothingChosen }
+        await access.set(selection, for: accountID)
+        return try await GoogleDrivePick(files.metadata(fileID: fileID, accountID: accountID))
     }
 }

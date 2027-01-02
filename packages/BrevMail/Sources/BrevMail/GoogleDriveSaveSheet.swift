@@ -95,7 +95,7 @@ struct GoogleDriveSaveSteps: View {
     private var content: some View {
         switch model.phase {
         case .optIn:
-            GoogleDriveOptInPrompt(isEnabling: feature.isEnabling) { model.enable() }
+            GoogleDriveOptInPrompt { model.enable() }
         case .working:
             BrevLoadingState(String(localized: "Opening Google Drive…", bundle: .module))
         case .payloadUnavailable:
@@ -114,25 +114,15 @@ struct GoogleDriveSaveSteps: View {
                 actionTitle: String(localized: "Try Again", bundle: .module),
                 onAction: { model.start() }
             )
-        case .picking(let accessToken):
+        case .picking:
             let pickerToken = model.pickerOperationToken
             GoogleDrivePickerView(
-                configuration: .init(
-                    accessToken: accessToken,
-                    developerKey: feature.pickerDeveloperKey,
-                    appID: feature.pickerAppID,
-                    mode: .folder
-                ),
-                onPicked: { picks in
-                    model.pickedFolder(
-                        picks.first,
-                        pickerToken: pickerToken
-                    )
-                },
+                feature: feature,
+                accountID: model.accountID,
+                mode: .folder,
+                onPicked: { model.pickedFolder($0, pickerToken: pickerToken) },
                 onCancel: cancelAndDismiss,
-                onError: { _ in
-                    model.reportPickerFailure(pickerToken: pickerToken)
-                }
+                onError: { model.reportPickerFailure($0, pickerToken: pickerToken) }
             )
             .id(pickerToken)
         case .uploading, .conflict, .finished:

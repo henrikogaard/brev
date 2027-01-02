@@ -154,6 +154,10 @@ All notable changes to Brev are documented here.
 - If Brev closes while it checks the servers of a new IMAP account, the account isn't added until you sign in again. Signing in again to an account keeps the password that works until the new one is accepted. Before, an unchecked account or password was saved, and Brev could wait a long time for it at the next start.
 - All Attachments, Subscriptions, Smart Views and saved searches show cached results at once and say when a list is incomplete.
 - On iPhone and iPad, **Sign In** for an account restored from a backup opens the sign-in for that account, and **Manage Smart Views** opens Smart Views. Before, the first did nothing and the second opened the front page of Settings.
+- Attaching from and saving to Google Drive opens Google's own page, where you choose the file or folder. Before, the list of files could stay empty. Google asks for permission each time, and Brev keeps the access only while it is open. On iPhone and iPad, Brev first says how to choose a folder there.
+- Older Gmail messages keep their sender and subject when Brev removes their text from the device. Before, they could show as “Unknown sender” without a subject. Brev gets the missing ones back from Gmail during the next syncs.
+- Archive, Delete, Move, Mark as Read and Unflag on a collapsed conversation that you have checked include all its messages in that folder. Before, they only took the newest one.
+- On Mac, **Recent mail** from a sender updates when mail arrives, moves or is deleted.
 - On iPad, a message or draft in its own window can use Google Drive.
 - A Gmail account no longer gets stuck when very many changes are waiting, for example after a big cleanup in another app. Before, it stopped with "Gmail history exceeded the page limit (100)" and got no new mail. Now Brev starts over from the newest messages. Older mail that you archived, read, starred or deleted in another app meanwhile is corrected too.
 - Gmail sync, folder scrolling, and search pace batched requests below Gmail's per-second quota ceiling, retry brief rate limits cleanly instead of immediately locking out the account for 30 seconds, and pause background live-sync loops on iOS to prevent resume bursts.
@@ -196,6 +200,7 @@ All notable changes to Brev are documented here.
 - A Google event can change between timed and all-day. A repeating Google event shows all its dates after you give the whole series a new time.
 - Deleting a Google event that is already deleted on another device no longer shows an error.
 - Editing a Google contact keeps its groups and no longer translates its labels.
+- After you change only one date of a repeating event, the open event shows the new details at once.
 - Attach from Google Drive only offers choices that work for the file you picked.
 - All-day events stay on the same dates across time zones.
 - Find a time zone by its city and choose it with Return. Phone numbers, addresses and places open in the system's own apps.

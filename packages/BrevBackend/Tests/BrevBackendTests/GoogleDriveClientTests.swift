@@ -73,6 +73,19 @@ struct GoogleDriveClientTests {
         )
     }
 
+    @Test("the account behind an access token is read from Drive")
+    func accountEmail() async throws {
+        let stub = StubTransport()
+        stub.handler = { _ in Self.response(200, json: #"{"user":{"emailAddress":"user@gmail.com"}}"#) }
+
+        #expect(try await makeClient(stub).accountEmail(accessToken: "tok") == "user@gmail.com")
+
+        let request = try #require(stub.requests.first)
+        #expect(request.url?.path == "/drive/v3/about")
+        #expect(request.url?.query?.contains("fields=user") == true)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer tok")
+    }
+
     @Test("workspace MIME semantics include Google Apps types except folders")
     func workspaceDocumentMimeSemantics() {
         #expect(

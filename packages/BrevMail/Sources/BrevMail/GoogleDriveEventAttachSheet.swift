@@ -18,12 +18,13 @@ import Foundation
 import SwiftUI
 
 /// The event-side Google Drive sheet (#14): opt-in on first use,
-/// then the Google-hosted picker; the picked file becomes a link
+/// then Google's own page for choosing; the picked file becomes a link
 /// attachment on the event draft. Calendar attachments are links by
 /// design — providers store a URL, never the bytes.
 struct GoogleDriveEventAttachSheet: View {
     @Environment(\.dismiss) private var dismiss
 
+    private let accountID: BrevAccount.ID
     private let feature: GoogleDriveFeature
     /// Receives the link attachment built from the pick.
     private let onAttach: (PIMEventAttachment) -> Void
@@ -36,6 +37,7 @@ struct GoogleDriveEventAttachSheet: View {
         feature: GoogleDriveFeature,
         onAttach: @escaping (PIMEventAttachment) -> Void
     ) {
+        self.accountID = accountID
         self.feature = feature
         self.onAttach = onAttach
         _model = State(initialValue: GoogleDriveAttachModel(accountID: accountID, feature: feature))
@@ -45,30 +47,18 @@ struct GoogleDriveEventAttachSheet: View {
         GoogleDriveSheetChrome(title: String(localized: "Attach from Google Drive", bundle: .module)) {
             GoogleDriveStep(problem: model.errorMessage) { content }
         }
-        .task { await model.start() }
     }
 
     @ViewBuilder
     private var content: some View {
-        if model.step == .starting {
-            BrevLoadingState(String(localized: "Opening Google Drive…", bundle: .module))
-        } else if model.step == .optIn {
-            GoogleDriveOptInPrompt(isEnabling: feature.isEnabling) {
-                Task { await model.enable() }
-            }
-        } else if let accessToken = model.accessToken {
+        if model.step == .optIn {
+            GoogleDriveOptInPrompt { model.enable() }
+        } else {
             GoogleDrivePickerView(
-                configuration: .init(
-                    accessToken: accessToken,
-                    developerKey: feature.pickerDeveloperKey,
-                    appID: feature.pickerAppID,
-                    mode: .files
-                ),
-                onPicked: { picks in
-                    if let pick = picks.first {
-                        attach(pick)
-                    }
-                },
+                feature: feature,
+                accountID: accountID,
+                mode: .files,
+                onPicked: attach,
                 onCancel: { dismiss() },
                 onError: { model.pickerFailed($0) }
             )
@@ -76,7 +66,7 @@ struct GoogleDriveEventAttachSheet: View {
     }
 
     /// The picked file becomes a link attachment: the Drive web link,
-    /// its name, and MIME type. The picker returns no webViewLink for
+    /// its name, and MIME type. Google returns no webViewLink for
     /// some picks — fall back to the Drive file URL form.
     private func attach(_ pick: GoogleDrivePick) {
         onAttach(Self.attachment(for: pick))

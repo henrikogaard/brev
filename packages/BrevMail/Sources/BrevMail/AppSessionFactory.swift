@@ -105,24 +105,18 @@ public enum AppSessionFactory {
         /// Absent, Google collection refresh reports unavailable.
         public let googlePIMAccessTokenProvider:
             (@Sendable (BrevAccount.ID) async throws -> String)?
-        /// Authorizes and installs the `drive.file` grant on a
-        /// Google account for the attachment feature (#14). Absent,
-        /// Drive actions stay inert.
-        public let googleDriveEnablementCoordinator:
-            ((BrevAccount.ID) async throws -> Void)?
+        /// Opens Google's page where the user chooses Drive files or a
+        /// folder (#14). Absent, Drive actions stay inert.
+        public let googleDrivePicker: GoogleDriveFeature.Picker?
         /// Authorizes and installs the Gmail `gmail.settings.basic` grant on a
         /// Google account when the user confirms the prompt for auto-reply,
         /// server rules or Block Sender. Absent, those writes stay unavailable.
         public let googleMailSettingsEnablementCoordinator:
             (@MainActor (BrevAccount.ID) async throws -> Void)?
-        /// Reads the stored Google grant for scope checks (#14).
+        /// Reads an account's stored Google sign-in (#14).
         /// Absent, the Drive feature is unavailable.
         public let googleDriveConfigurationProvider:
             (@Sendable (BrevAccount.ID) async -> GoogleOAuthAccountConfiguration?)?
-        /// The Picker developer key and app ID Tuist injects from the
-        /// build environment; empty when unconfigured.
-        public let googleDrivePickerDeveloperKey: String
-        public let googleDrivePickerAppID: String
         /// Creates the durable local-mail backend (ADR-0077). Defaults to a
         /// Maildir store under `applicationSupportURL/LocalFolders`; tests can
         /// inject a temporary root.
@@ -188,14 +182,11 @@ public enum AppSessionFactory {
             AppSession.GooglePIMEnablementCoordinator? = nil,
             googlePIMAccessTokenProvider:
             (@Sendable (BrevAccount.ID) async throws -> String)? = nil,
-            googleDriveEnablementCoordinator:
-            ((BrevAccount.ID) async throws -> Void)? = nil,
+            googleDrivePicker: GoogleDriveFeature.Picker? = nil,
             googleMailSettingsEnablementCoordinator:
             (@MainActor (BrevAccount.ID) async throws -> Void)? = nil,
             googleDriveConfigurationProvider:
             (@Sendable (BrevAccount.ID) async -> GoogleOAuthAccountConfiguration?)? = nil,
-            googleDrivePickerDeveloperKey: String = "",
-            googleDrivePickerAppID: String = "",
             localBackendFactory: (@Sendable () -> LocalMailBackend)? = nil,
             jmapAccountSetupCoordinator: AppSession.JMAPAccountSetupCoordinator? = nil,
             jmapRestoreCoordinator:
@@ -221,11 +212,9 @@ public enum AppSessionFactory {
             self.googleOAuthRemovalCoordinator = googleOAuthRemovalCoordinator
             self.googlePIMEnablementCoordinator = googlePIMEnablementCoordinator
             self.googlePIMAccessTokenProvider = googlePIMAccessTokenProvider
-            self.googleDriveEnablementCoordinator = googleDriveEnablementCoordinator
+            self.googleDrivePicker = googleDrivePicker
             self.googleMailSettingsEnablementCoordinator = googleMailSettingsEnablementCoordinator
             self.googleDriveConfigurationProvider = googleDriveConfigurationProvider
-            self.googleDrivePickerDeveloperKey = googleDrivePickerDeveloperKey
-            self.googleDrivePickerAppID = googleDrivePickerAppID
             self.localBackendFactory = localBackendFactory
             self.jmapAccountSetupCoordinator = jmapAccountSetupCoordinator
             self.jmapRestoreCoordinator = jmapRestoreCoordinator
@@ -432,27 +421,14 @@ public enum AppSessionFactory {
             taskWriteService: pimTaskWriteService
         )
 
-        // ADR-0072 #14: Drive rides the shared Google grant — the
-        // configuration provider reads stored scopes, the enablement
-        // coordinator re-authorizes with drive.file unioned in, and
-        // file calls resolve the account token per request.
+        // #14: Drive has its own short-lived access from Google's page for
+        // choosing files. The stored grant only tells which accounts are Google's.
         let googleDriveFeature: GoogleDriveFeature? =
             configuration.googleDriveConfigurationProvider.map { configurationProvider in
                 GoogleDriveFeature(
                     configuration: configurationProvider,
-                    enablement: configuration.googleDriveEnablementCoordinator,
-                    accessToken: configuration.googlePIMAccessTokenProvider,
-                    files: configuration.googlePIMAccessTokenProvider.map {
-                        GoogleDriveFileService(
-                            client: GoogleDriveClient(
-                                uploadTransport:
-                                GoogleDriveClient.makeUploadTransport()
-                            ),
-                            accessToken: $0
-                        )
-                    },
-                    pickerDeveloperKey: configuration.googleDrivePickerDeveloperKey,
-                    pickerAppID: configuration.googleDrivePickerAppID
+                    client: GoogleDriveClient(uploadTransport: GoogleDriveClient.makeUploadTransport()),
+                    picker: configuration.googleDrivePicker
                 )
             }
 
