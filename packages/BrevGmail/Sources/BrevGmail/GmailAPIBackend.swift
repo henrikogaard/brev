@@ -1326,10 +1326,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     private static func belongs(_ message: GmailMessage, to folder: Folder) -> Bool {
-        if folder.role == .allMail || folder.id.uppercased() == "ALL_MAIL" {
-            return !message.labelIDs.contains("SPAM") && !message.labelIDs.contains("TRASH")
-        }
-        return message.labelIDs.contains(folder.id)
+        GmailLabelVisibility.lists(
+            message.labelIDs, under: folder.role == .allMail ? GmailLabelVisibility.allMailID : folder.id
+        )
     }
 
     /// Reads messages from the store in one go when it can. IDs without a row are left out.
@@ -1407,10 +1406,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             cursor = lastID
             for message in page {
                 guard !Task.isCancelled else { return }
-                let matches = folders.filter { folder in
-                    folder.id == "ALL_MAIL" ? !message.labelIDs.contains("SPAM") && !message.labelIDs.contains("TRASH")
-                        : message.labelIDs.contains(folder.id)
-                }
+                let matches = folders.filter { GmailLabelVisibility.lists(message.labelIDs, under: $0.id) }
                 guard !matches.isEmpty else { continue }
                 let body: MessageBody
                 if Self.hasAttachments(message.payload) {
@@ -1588,11 +1584,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     ) async -> [MessageHeader.ID: MessageHeader] {
         guard !messageIDs.isEmpty else { return [:] }
         let messages = await (try? cachedMessages(ids: messageIDs)) ?? [:]
-        let members = messages.values.filter { message in
-            folderID == "ALL_MAIL"
-                ? !message.labelIDs.contains("TRASH") && !message.labelIDs.contains("SPAM")
-                : message.labelIDs.contains(folderID)
-        }
+        let members = messages.values.filter { GmailLabelVisibility.lists($0.labelIDs, under: folderID) }
         var headers: [MessageHeader.ID: MessageHeader] = [:]
         if !members.isEmpty, let labels = try? await store.labels(accountID: account.id) {
             let labelNameByID = Self.labelNameMap(from: labels)
@@ -3842,11 +3834,11 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     /// the list that calls it has already removed the rows.
     private func announceMove(of messageIDs: [String], from before: [String: GmailMessage], to folder: Folder) {
         let change = Self.moveLabelChanges(to: folder)
-        let leavesAllMail = change.add.contains { $0 == "TRASH" || $0 == "SPAM" }
         var left: [String: [String]] = [:]
         for id in messageIDs {
-            guard let labels = before[id]?.labelIDs else { continue }
-            for folderID in labels.filter(change.remove.contains) + (leavesAllMail ? ["ALL_MAIL"] : []) {
+            guard let old = before[id]?.labelIDs else { continue }
+            let new = Set(old).subtracting(change.remove).union(change.add)
+            for folderID in Self.foldersLeft(from: old, to: new) {
                 left[folderID, default: []].append(id)
             }
         }
@@ -3854,6 +3846,15 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             emit(.messagesRemoved(folderID: folderID, messageIDs: ids))
         }
         emit(.folderRefreshed(folderID: folder.id))
+    }
+
+    /// The folders that listed a message with the labels `old` and no longer do with `new`. Moving it to Trash or Spam
+    /// takes it out of every label, although it keeps them.
+    private static func foldersLeft(from old: some Collection<String>, to new: some Collection<String>) -> [String] {
+        let allMail = !GmailLabelVisibility.isHidden(old) && GmailLabelVisibility.isHidden(new)
+            ? [GmailLabelVisibility.allMailID] : []
+        return GmailLabelVisibility.listedLabelIDs(old).subtracting(GmailLabelVisibility.listedLabelIDs(new))
+            .filter { !isHiddenStateLabel($0) } + allMail
     }
 
     private func performMove(messageIDs: [String], to folder: Folder) async throws {
@@ -5280,7 +5281,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     private func isDraftRow(_ messageID: String) async -> Bool {
         let labels = try? await store.messageLabelIDs(accountID: account.id, messageID: messageID)
-        return labels?.contains(Self.draftsFolder.id) == true
+        return labels.map { GmailLabelVisibility.lists($0, under: Self.draftsFolder.id) } == true
     }
 
     private func hasRow(_ record: GmailStagedDraft) async -> Bool {
@@ -5802,12 +5803,19 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         let after = try await messageSummaries(ids: changedIDs)
         let labels = try await store.labels(accountID: account.id)
         var events = Self.diff(before: before, after: after, labels: labels)
-        // An archived message's update is routed to its new label.
-        let archivedInboxIDs = before.compactMap { id, prior in
-            prior.labelIDs.contains("INBOX") && after[id]?.labelIDs.contains("INBOX") == false ? id : nil
-        }.sorted()
-        for ids in archivedInboxIDs.chunked(maxCount: 1000) {
-            events.append(.messagesRemoved(folderID: "INBOX", messageIDs: ids))
+        // An archived message's update is routed to its new label, and that of a deleted one to Trash.
+        var left: [String: [String]] = [:]
+        for (id, prior) in before {
+            guard let current = after[id]?.labelIDs else { continue }
+            let isHidden = GmailLabelVisibility.isHidden(current)
+            for folderID in Self.foldersLeft(from: prior.labelIDs, to: current) where isHidden || folderID == "INBOX" {
+                left[folderID, default: []].append(id)
+            }
+        }
+        for (folderID, ids) in left.sorted(by: { $0.key < $1.key }) {
+            for chunk in ids.sorted().chunked(maxCount: 1000) {
+                events.append(.messagesRemoved(folderID: folderID, messageIDs: chunk))
+            }
         }
         let continuations = try lock.withLock {
             guard connectionGeneration == generation, !Task.isCancelled else { throw CancellationError() }
@@ -6146,10 +6154,11 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             // Only adjust server totals for messages whose pre-mutation label
             // set was already known locally; never treat a newly cached older
             // server message as a newly delivered message.
-            guard let oldLabels = previousLabelsByMessageID[message.id] else { continue }
-            let newLabels = Set(message.labelIDs)
-            let wasUnread = oldLabels.contains("UNREAD")
-            let isUnread = newLabels.contains("UNREAD")
+            guard let previousLabels = previousLabelsByMessageID[message.id] else { continue }
+            let wasUnread = previousLabels.contains("UNREAD")
+            let isUnread = message.labelIDs.contains("UNREAD")
+            let oldLabels = GmailLabelVisibility.listedLabelIDs(previousLabels)
+            let newLabels = GmailLabelVisibility.listedLabelIDs(message.labelIDs)
             for labelID in oldLabels.union(newLabels) where labelID != "UNREAD" {
                 let hadLabel = oldLabels.contains(labelID)
                 let hasLabel = newLabels.contains(labelID)
@@ -6166,7 +6175,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         for removedID in delta.removedMessageIDs {
             guard let oldLabels = previousLabelsByMessageID[removedID] else { continue }
             let wasUnread = oldLabels.contains("UNREAD")
-            for labelID in oldLabels where labelID != "UNREAD" {
+            for labelID in GmailLabelVisibility.listedLabelIDs(oldLabels) where labelID != "UNREAD" {
                 totalDeltas[labelID, default: 0] -= 1
                 if wasUnread {
                     unreadDeltas[labelID, default: 0] -= 1

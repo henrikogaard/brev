@@ -199,6 +199,30 @@ struct GmailRuntimeSyncTests {
         #expect(updated == ["m1"])
     }
 
+    @Test("deleting via another client takes the message out of the lists of labels it keeps")
+    func trashDeltaRemovesLabelRows() async throws {
+        let client = RuntimeClient()
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress, historyID: "h0"),
+            labels: Self.labels,
+            messages: [Self.message(labels: ["INBOX", "STARRED", "UNREAD"])]
+        ))
+        await client.setDelta(message: Self.message(labels: ["STARRED", "UNREAD", "TRASH"]))
+        let backend = Self.backend(client: client, store: store)
+        let stream = backend.subscribeToChanges()
+        try await backend.connect()
+        await backend.initialSyncSettled()
+        await backend.disconnect()
+
+        var removed: [String: [String]] = [:]
+        for await event in stream {
+            if case .messagesRemoved(let folderID, let ids) = event { removed[folderID, default: []] += ids }
+        }
+        #expect(removed == ["INBOX": ["m1"], "STARRED": ["m1"], "ALL_MAIL": ["m1"]])
+    }
+
     @Test("expired history cursor performs one full reconciliation")
     func expiredCursorFallsBackToFullSync() async throws {
         let client = RuntimeClient(historyExpired: true)

@@ -71,6 +71,29 @@ struct GmailLabelCountTests {
         #expect(try await recounted() == changed)
     }
 
+    @Test("moving labeled mail to Trash or Spam and back adjusts the counts of its labels", arguments: ["TRASH", "SPAM"])
+    func hiddenMail(hidingLabel: String) async throws {
+        defer { remove() }
+        let labeled = GmailMessage(id: "m1", labelIDs: ["a", "b", "UNREAD"])
+        let store = try await makeStore([labeled, GmailMessage(id: "m2", labelIDs: ["a"])])
+        let first = try await store.labelCounts(accountID: Self.accountID)
+        #expect(first["a"] == GmailLabelCount(unread: 1, total: 2))
+
+        try await store.apply(GmailStoreDelta(accountID: Self.accountID, upsertedMessages: [
+            GmailMessage(id: "m1", labelIDs: ["a", "b", "UNREAD", hidingLabel])
+        ]))
+        let hidden = try await store.labelCounts(accountID: Self.accountID)
+        #expect(hidden == [
+            "a": GmailLabelCount(unread: 0, total: 1), hidingLabel: GmailLabelCount(unread: 1, total: 1),
+            "ALL_MAIL": GmailLabelCount(unread: 0, total: 1)
+        ])
+        #expect(try await recounted() == hidden)
+
+        try await store.apply(GmailStoreDelta(accountID: Self.accountID, upsertedMessages: [labeled]))
+        #expect(try await store.labelCounts(accountID: Self.accountID) == first)
+        #expect(store.labelCountScanCount() == 1)
+    }
+
     @Test("a change by another store on the same file is counted, also right before a change here")
     func otherStore() async throws {
         defer { remove() }

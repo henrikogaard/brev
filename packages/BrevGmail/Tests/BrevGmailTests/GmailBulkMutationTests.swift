@@ -43,7 +43,9 @@ struct GmailBulkMutationTests {
         }
         #expect(left["INBOX"] == box.ids)
         #expect(left["ALL_MAIL"] == (folder == BulkMailbox.trash ? box.ids : nil))
-        #expect(left["STARRED"] == nil)
+        // The messages stay starred in Trash, but Gmail lists them only there.
+        #expect(left["STARRED"] == (folder == BulkMailbox.trash ? box.ids : nil))
+        #expect(left["UNREAD"] == nil)
     }
 
     @Test("a move that stops halfway announces the messages that were moved")
@@ -121,6 +123,47 @@ struct GmailBulkMutationTests {
         #expect(try await mailbox.store.messageLabelIDs(accountID: TestMailbox.account.id, messageID: "a") == ["INBOX"])
         #expect(try await mailbox.store.messageLabelIDs(accountID: TestMailbox.account.id, messageID: "b").isEmpty)
         await backend.disconnect()
+    }
+
+    // MARK: Labels of deleted mail
+
+    private static func expectWork(_ box: BulkMailbox, lists ids: [String], trash: [String]) async throws {
+        #expect(try await box.backend.messages(in: BulkMailbox.work, pageToken: nil).headers.map(\.id) == ids)
+        #expect(await Set(box.backend.cachedMessageHeaders(messageIDs: box.ids, folderID: "work").keys) == Set(ids))
+        let folders = try await box.backend.folders()
+        let work = try #require(folders.first { $0.id == "work" })
+        #expect(work.totalCount == ids.count)
+        #expect(work.unreadCount == ids.count)
+        #expect(folders.first { $0.id == "TRASH" }?.totalCount == trash.count)
+        if !trash.isEmpty {
+            #expect(try await box.backend.messages(in: BulkMailbox.trash, pageToken: nil).headers.map(\.id) == trash)
+        }
+    }
+
+    @Test("mail deleted from a label leaves its list and count, and comes back when it is moved out of Trash")
+    func deletedMailLeavesLabel() async throws {
+        let box = try await BulkMailbox(count: 5, labels: ["UNREAD", "work"])
+        defer { box.remove() }
+        let deleted = Array(box.ids.prefix(2))
+        try await box.backend.move(messageIDs: deleted, to: BulkMailbox.trash)
+        // Gmail keeps the label on the message.
+        #expect(try await box.labels("m0000") == ["TRASH", "UNREAD", "work"])
+        try await Self.expectWork(box, lists: Array(box.ids.dropFirst(2)), trash: deleted)
+
+        try await box.backend.move(messageIDs: deleted, to: BulkMailbox.inbox)
+        try await Self.expectWork(box, lists: box.ids, trash: [])
+    }
+
+    @Test("Undo brings mail deleted from a label back to its list and count")
+    func undoReturnsMailToLabel() async throws {
+        let box = try await BulkMailbox(count: 4, labels: ["UNREAD", "work"])
+        defer { box.remove() }
+        let undo = try #require(try await box.backend.moveWithUndo(
+            messageIDs: [box.ids[0]], from: BulkMailbox.work, to: BulkMailbox.trash, sourceID: BulkMailbox.source
+        ))
+        try await Self.expectWork(box, lists: Array(box.ids.dropFirst()), trash: [box.ids[0]])
+        _ = try await undo.restore()
+        try await Self.expectWork(box, lists: box.ids, trash: [])
     }
 
     // MARK: Partial failures
@@ -334,7 +377,8 @@ struct GmailBulkMutationTests {
         #expect(await store.batchReadCount == 1)
         #expect(await store.labelReadCount == 1)
         #expect(await provider.cachedMessageHeaders(messageIDs: ids, folderID: "ALL_MAIL").count == 40)
-        #expect(await provider.cachedMessageHeaders(messageIDs: ids, folderID: "work").count == 50)
+        #expect(await provider.cachedMessageHeaders(messageIDs: ids, folderID: "work").count == 40)
+        #expect(await provider.cachedMessageHeaders(messageIDs: ids, folderID: "TRASH").count == 10)
         let single = await provider.cachedMessageHeader(messageID: "m1", folderID: "INBOX")
         #expect(single != nil)
         #expect(single == inbox["m1"])
