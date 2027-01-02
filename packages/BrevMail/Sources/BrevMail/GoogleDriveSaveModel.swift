@@ -25,7 +25,8 @@ import Observation
 final class GoogleDriveSaveModel {
     enum Phase: Equatable {
         case optIn
-        case picking(accessToken: String)
+        /// Google's page is open.
+        case picking
         case working
         case retry
         case payloadUnavailable
@@ -38,19 +39,18 @@ final class GoogleDriveSaveModel {
     let feature: GoogleDriveFeature
     /// The bytes to upload, shared by reference with the parent flow.
     let payload: GoogleDriveStagedPayload
-    let files: (any DriveFileServing)?
+    let files: any DriveFileServing
     var isValid: () -> Bool
     var onSaved: ((GoogleDriveClient.File) -> Void)?
     var onCancel: (() -> Void)?
     var progress: Double?
     var conflict: GoogleDriveClient.File?
     var errorMessage: String?
-    private(set) var phase: Phase = .picking(accessToken: "")
+    private(set) var phase: Phase = .optIn
 
     private let lifetime = GoogleDriveOperationLifetime()
     private var uploadActive = false
     private var pendingFolderID: String?
-    private var pickerAccessToken: String?
     private(set) var pickerOperationToken: Int?
 
     init(
@@ -69,7 +69,6 @@ final class GoogleDriveSaveModel {
         self.isValid = isValid
         self.onSaved = onSaved
         self.onCancel = onCancel
-        phase = .optIn
     }
 
     /// The Drive file the bytes came from; it is never overwritten.
@@ -77,17 +76,7 @@ final class GoogleDriveSaveModel {
 
     /// A picker result is a usable destination only when it is a named folder.
     static func isValidFolder(_ pick: GoogleDrivePick) -> Bool {
-        pick.isFolder && isValidFolderID(pick.id)
-            && pick.mimeType == "application/vnd.google-apps.folder"
-    }
-
-    private static func isValidFolderID(_ id: String) -> Bool {
-        !id.isEmpty && id.unicodeScalars.allSatisfy {
-            ($0.value >= 48 && $0.value <= 57)
-                || ($0.value >= 65 && $0.value <= 90)
-                || ($0.value >= 97 && $0.value <= 122)
-                || $0.value == 95 || $0.value == 45
-        }
+        pick.isFolder && GoogleDriveClient.isValidFileID(pick.id)
     }
 
     /// The source event file is never eligible for replacement.
@@ -150,37 +139,29 @@ final class GoogleDriveSaveModel {
         beginUpload(folderID: pendingFolderID, replacing: nil)
     }
 
-    /// Returns a dismissed conflict choice to the folder picker.
+    /// Leaves a dismissed conflict choice on the page where the user can try again.
     func cancelConflict() {
-        guard conflict != nil, let pickerAccessToken else { return }
+        guard conflict != nil else { return }
+        lifetime.cancel()
         conflict = nil
-        self.pickerAccessToken = pickerAccessToken
-        lifetime.start { [weak self] token in
-            guard let self,
-                  await validate(token: token, requireGrant: true),
-                  lifetime.isCurrent(token),
-                  isValid()
-            else { return }
-            pickerOperationToken = token
-            phase = .picking(accessToken: pickerAccessToken)
-        }
+        pendingFolderID = nil
+        phase = .retry
     }
 
-    /// Clears provider-specific Picker error details.
-    func reportPickerFailure(pickerToken: Int? = nil) {
+    /// Stops after Google's page failed, with a message for the user.
+    func reportPickerFailure(_ message: String? = nil, pickerToken: Int? = nil) {
         guard let token = pickerToken ?? pickerOperationToken,
               token == pickerOperationToken,
               lifetime.isCurrent(token),
               isValid()
         else { return }
         lifetime.cancel()
-        pickerAccessToken = nil
         pickerOperationToken = nil
         pendingFolderID = nil
         conflict = nil
         progress = nil
         phase = .retry
-        errorMessage = Self.genericSaveFailure
+        errorMessage = message ?? Self.genericSaveFailure
     }
 
     /// Checks a selected destination and records a conflict, if any.
@@ -192,7 +173,6 @@ final class GoogleDriveSaveModel {
         guard let filename = payload.filename, payload.isStaged else {
             throw GoogleDriveSaveError.payloadUnavailable
         }
-        guard let files else { throw GoogleDriveSaveError.serviceUnavailable }
         guard let token = lifetime.nextToken() else {
             throw GoogleDriveSaveError.sourceUnavailable
         }
@@ -230,7 +210,7 @@ final class GoogleDriveSaveModel {
         guard !lifetime.isTerminal else {
             throw GoogleDriveSaveError.sourceUnavailable
         }
-        guard Self.isValidFolderID(folderID) else {
+        guard GoogleDriveClient.isValidFileID(folderID) else {
             throw GoogleDriveSaveError.invalidFolder
         }
         if let fileID, !Self.canReplace(
@@ -266,7 +246,6 @@ final class GoogleDriveSaveModel {
         progress = nil
         conflict = nil
         pendingFolderID = nil
-        pickerAccessToken = nil
         pickerOperationToken = nil
         errorMessage = nil
         payload.clear()
@@ -277,16 +256,8 @@ final class GoogleDriveSaveModel {
     private func advance(token: Int) async {
         guard await validate(token: token, requireGrant: false) else { return }
         guard lifetime.isCurrent(token), isValid() else { return }
-        let enabled = await feature.isEnabled(accountID: accountID)
-        guard lifetime.isCurrent(token), isValid() else { return }
-        guard await validate(token: token, requireGrant: false),
-              lifetime.isCurrent(token),
-              isValid()
-        else { return }
-        if enabled {
-            guard await validate(token: token, requireGrant: true) else { return }
-            guard lifetime.isCurrent(token), isValid() else { return }
-            await loadPicker(token: token)
+        if feature.isEnabled(accountID: accountID) {
+            openPicker(token: token)
         } else {
             phase = .optIn
         }
@@ -294,67 +265,24 @@ final class GoogleDriveSaveModel {
 
     private func enableAndAdvance(token: Int) async {
         guard await validate(token: token, requireGrant: false),
-              lifetime.isCurrent(token)
+              lifetime.isCurrent(token),
+              isValid()
         else { return }
-        guard isValid() else { return }
-        do {
-            try await feature.enable(accountID: accountID)
-        } catch {
-            guard lifetime.isCurrent(token), isValid() else { return }
-            errorMessage = Self.genericSaveFailure
-            return
-        }
-        guard lifetime.isCurrent(token),
-              await validate(token: token, requireGrant: true)
-        else { return }
-        guard lifetime.isCurrent(token), isValid() else { return }
-        await loadPicker(token: token)
+        feature.enable(accountID: accountID)
+        openPicker(token: token)
     }
 
-    private func loadPicker(token: Int) async {
-        guard await validate(token: token, requireGrant: true)
-        else { return }
-        guard lifetime.isCurrent(token), isValid() else { return }
-        let canPresentPicker = await feature.canPresentPicker(
-            accountID: accountID
-        )
-        guard lifetime.isCurrent(token), isValid() else { return }
-        guard canPresentPicker else {
-            errorMessage = Self.genericSaveFailure
-            return
-        }
-        guard await validate(token: token, requireGrant: true) else { return }
-        guard lifetime.isCurrent(token), isValid(),
-              let provider = feature.accessToken
-        else { return }
-        do {
-            let resolved = try await provider(accountID)
-            guard lifetime.isCurrent(token),
-                  await validate(token: token, requireGrant: true)
-            else { return }
-            guard lifetime.isCurrent(token), isValid() else { return }
-            errorMessage = nil
-            pickerAccessToken = resolved
-            pickerOperationToken = token
-            phase = .picking(accessToken: resolved)
-        } catch {
-            guard lifetime.isCurrent(token), isValid() else { return }
-            if error as? GoogleDriveClient.DriveError == .authenticationRequired {
-                resetAfterAccessLoss(eligible: true)
-                return
-            }
-            errorMessage = Self.genericSaveFailure
-        }
+    private func openPicker(token: Int) {
+        errorMessage = nil
+        pickerOperationToken = token
+        phase = .picking
     }
 
     private func inspect(_ pick: GoogleDrivePick?, token: Int) async {
         guard let pick, Self.isValidFolder(pick) else {
             guard lifetime.isCurrent(token) else { return }
+            phase = .retry
             errorMessage = GoogleDriveSaveError.invalidFolder.errorDescription
-            if let pickerAccessToken {
-                pickerOperationToken = token
-                phase = .picking(accessToken: pickerAccessToken)
-            }
             return
         }
         guard await validate(token: token, requireGrant: true) else { return }
@@ -362,10 +290,6 @@ final class GoogleDriveSaveModel {
         guard let filename = payload.filename, payload.isStaged else {
             guard lifetime.isCurrent(token) else { return }
             publish(GoogleDriveSaveError.payloadUnavailable, token: token)
-            return
-        }
-        guard let files else {
-            publish(GoogleDriveSaveError.serviceUnavailable, token: token)
             return
         }
         do {
@@ -409,7 +333,7 @@ final class GoogleDriveSaveModel {
         replacing fileID: String?,
         token: Int
     ) async {
-        guard Self.isValidFolderID(folderID),
+        guard GoogleDriveClient.isValidFileID(folderID),
               fileID.map({
                   Self.canReplace(
                       conflictID: $0,
@@ -448,13 +372,8 @@ final class GoogleDriveSaveModel {
         }
         uploadActive = false
         progress = nil
-        if error as? GoogleDriveSaveError == .sourceUnavailable {
-            phase = .optIn
-            pickerOperationToken = nil
-        } else if let pickerAccessToken {
-            phase = .picking(accessToken: pickerAccessToken)
-            pickerOperationToken = token
-        }
+        pickerOperationToken = nil
+        phase = error as? GoogleDriveSaveError == .sourceUnavailable ? .optIn : .retry
         publish(error, token: token)
     }
 
@@ -472,7 +391,6 @@ final class GoogleDriveSaveModel {
         }
         guard let filename = payload.filename,
               let mimeType = payload.mimeType,
-              let files,
               lifetime.isCurrent(token)
         else { throw GoogleDriveSaveError.payloadUnavailable }
         let data = try await payload.uploadBytes()
@@ -528,7 +446,6 @@ final class GoogleDriveSaveModel {
         payload.clear()
         phase = .finished
         lifetime.finish()
-        pickerAccessToken = nil
         pickerOperationToken = nil
         pendingFolderID = nil
         conflict = nil
@@ -545,8 +462,8 @@ final class GoogleDriveSaveModel {
 
     private func resetAfterAccessLoss(eligible: Bool) {
         lifetime.cancel()
+        feature.disable(accountID: accountID)
         uploadActive = false
-        pickerAccessToken = nil
         pickerOperationToken = nil
         pendingFolderID = nil
         conflict = nil
@@ -572,9 +489,6 @@ final class GoogleDriveSaveModel {
             errorMessage = error.errorDescription
         } else {
             errorMessage = Self.genericSaveFailure
-        }
-        if case .picking = phase {
-            pickerOperationToken = token
         }
     }
 

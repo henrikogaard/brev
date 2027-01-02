@@ -254,6 +254,39 @@ public final class GoogleOAuthFlow {
         presentationContext: ASPresentationAnchor,
         additionalScopes: Set<String> = []
     ) async throws -> GoogleOAuthResult {
+        let authorization = try await authorize(presentationContext: presentationContext) { state, pkce, redirectURI in
+            self.buildAuthorizationURL(
+                state: state,
+                pkce: pkce,
+                redirectURI: redirectURI,
+                additionalScopes: additionalScopes
+            )
+        }
+        let code = try Self.extractAuthorizationCode(
+            from: authorization.callbackURL,
+            expectedState: authorization.state
+        )
+        return try await exchangeCodeForTokens(
+            code: code,
+            codeVerifier: authorization.pkce.verifier,
+            redirectURI: authorization.redirectURI
+        )
+    }
+
+    /// Google's answer, with what is needed to check it and exchange its code.
+    struct Authorization {
+        let callbackURL: URL
+        let state: String
+        let pkce: PKCECodePair
+        let redirectURI: String
+    }
+
+    /// Opens one of Google's authorization pages and waits for its callback.
+    /// - Parameter makeURL: Builds the page's address from the state, the PKCE pair and the redirect URI.
+    func authorize(
+        presentationContext: ASPresentationAnchor,
+        makeURL: (_ state: String, _ pkce: PKCECodePair, _ redirectURI: String) -> URL
+    ) async throws -> Authorization {
         guard !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw GoogleOAuthFlowError.missingClientID
         }
@@ -273,13 +306,12 @@ public final class GoogleOAuthFlow {
         // Generate the PKCE pair at auth-URL-build time and carry the verifier
         // through to the token exchange for this same flow instance (RFC 7636).
         let pkce = PKCECodePair()
-        let effectiveRedirectURI: String
-        let callbackURL: URL
         #if os(macOS)
         if platform == .macOS {
             let receiver = GoogleOAuthLoopbackReceiver()
+            let loopbackRedirectURI: String
             do {
-                effectiveRedirectURI = try await withTaskCancellationHandler {
+                loopbackRedirectURI = try await withTaskCancellationHandler {
                     try Task.checkCancellation()
                     return try await receiver.start()
                 } onCancel: {
@@ -289,50 +321,20 @@ public final class GoogleOAuthFlow {
                 throw Self.mapLoopbackReceiverError(error)
             }
             defer { receiver.cancel() }
-            let authURL = buildAuthorizationURL(
-                state: state,
-                pkce: pkce,
-                redirectURI: effectiveRedirectURI,
-                additionalScopes: additionalScopes
-            )
-            callbackURL = try await runLoopbackWebAuthSession(
-                authorizationURL: authURL,
+            let callbackURL = try await runLoopbackWebAuthSession(
+                authorizationURL: makeURL(state, pkce, loopbackRedirectURI),
                 presentationContext: presentationContext,
                 receiver: receiver
             )
-        } else {
-            effectiveRedirectURI = redirectURI
-            let authURL = buildAuthorizationURL(
-                state: state,
-                pkce: pkce,
-                additionalScopes: additionalScopes
-            )
-            callbackURL = try await runWebAuthSession(
-                authorizationURL: authURL,
-                callbackURLScheme: callbackScheme,
-                presentationContext: presentationContext
-            )
+            return Authorization(callbackURL: callbackURL, state: state, pkce: pkce, redirectURI: loopbackRedirectURI)
         }
-        #else
-        effectiveRedirectURI = redirectURI
-        let authURL = buildAuthorizationURL(
-            state: state,
-            pkce: pkce,
-            additionalScopes: additionalScopes
-        )
-        callbackURL = try await runWebAuthSession(
-            authorizationURL: authURL,
+        #endif
+        let callbackURL = try await runWebAuthSession(
+            authorizationURL: makeURL(state, pkce, redirectURI),
             callbackURLScheme: callbackScheme,
             presentationContext: presentationContext
         )
-        #endif
-
-        let code = try Self.extractAuthorizationCode(from: callbackURL, expectedState: state)
-        return try await exchangeCodeForTokens(
-            code: code,
-            codeVerifier: pkce.verifier,
-            redirectURI: effectiveRedirectURI
-        )
+        return Authorization(callbackURL: callbackURL, state: state, pkce: pkce, redirectURI: redirectURI)
     }
 
     // MARK: - Authorization URL
@@ -343,27 +345,46 @@ public final class GoogleOAuthFlow {
         redirectURI: String? = nil,
         additionalScopes: Set<String> = []
     ) -> URL {
-        let effectiveRedirectURI = redirectURI ?? self.redirectURI
-        var components = URLComponents(
-            url: Self.authorizationEndpoint,
-            resolvingAgainstBaseURL: false
-        )!
-        components.queryItems = [
+        // `openid` is required for Google's id_token, which carries the
+        // account email used to provision the IMAP/SMTP account.
+        authorizationURL(queryItems: authorizationQueryItems(
+            scope: Self.scopeValue(additionalScopes: additionalScopes),
+            state: state,
+            pkce: pkce,
+            redirectURI: redirectURI ?? self.redirectURI
+        ) + [
+            // Explicit account choice preserves multi-account SSO while consent
+            // ensures Google issues a refresh token for this authorization.
+            URLQueryItem(name: "prompt", value: "select_account consent"),
+            URLQueryItem(name: "access_type", value: "offline"),
+        ])
+    }
+
+    /// What every request to Google's authorization page carries.
+    func authorizationQueryItems(
+        scope: String,
+        state: String,
+        pkce: PKCECodePair,
+        redirectURI: String
+    ) -> [URLQueryItem] {
+        [
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "client_id", value: clientID),
-            URLQueryItem(name: "redirect_uri", value: effectiveRedirectURI),
-            // `openid` is required for Google's id_token, which carries the
-            // account email used to provision the IMAP/SMTP account.
-            URLQueryItem(name: "scope", value: Self.scopeValue(additionalScopes: additionalScopes)),
+            URLQueryItem(name: "redirect_uri", value: redirectURI),
+            URLQueryItem(name: "scope", value: scope),
             URLQueryItem(name: "state", value: state),
             // PKCE: bind the authorization code to this client (RFC 7636).
             URLQueryItem(name: "code_challenge", value: pkce.challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
-            // Explicit account choice preserves multi-account SSO while consent
-            // ensures Google issues a refresh token for this authorization.
-            URLQueryItem(name: "prompt", value: "select_account consent"),
-            URLQueryItem(name: "access_type", value: "offline")
         ]
+    }
+
+    func authorizationURL(queryItems: [URLQueryItem]) -> URL {
+        var components = URLComponents(
+            url: Self.authorizationEndpoint,
+            resolvingAgainstBaseURL: false
+        )!
+        components.queryItems = queryItems
         return components.url!
     }
 
@@ -553,6 +574,13 @@ public final class GoogleOAuthFlow {
         codeVerifier: String,
         redirectURI: String
     ) async throws -> GoogleOAuthResult {
+        let data = try await exchangeCode(code, codeVerifier: codeVerifier, redirectURI: redirectURI)
+        let userInfoData = try await fetchUserInfo(accessToken: responseAccessToken(from: data))
+        return try Self.decodeTokenResponse(from: data, userInfoData: userInfoData)
+    }
+
+    /// Exchanges an authorization code and returns Google's token response.
+    func exchangeCode(_ code: String, codeVerifier: String, redirectURI: String) async throws -> Data {
         let request = buildTokenExchangeRequest(
             code: code,
             codeVerifier: codeVerifier,
@@ -569,9 +597,7 @@ public final class GoogleOAuthFlow {
                 bodyByteCount: data.count
             )
         }
-
-        let userInfoData = try await fetchUserInfo(accessToken: responseAccessToken(from: data))
-        return try Self.decodeTokenResponse(from: data, userInfoData: userInfoData)
+        return data
     }
 
     nonisolated static func safeTokenExchangeErrorCode(from data: Data) -> String? {

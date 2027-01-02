@@ -67,25 +67,19 @@ struct GoogleDriveEventSaveSheet: View {
                 onAction: { model.start() }
             )
         case .optIn:
-            GoogleDriveOptInPrompt(isEnabling: model.feature.isEnabling) { model.enable() }
+            GoogleDriveOptInPrompt { model.enable() }
         case .working:
             BrevLoadingState(String(localized: "Opening Google Drive…", bundle: .module))
-        case .picking(let accessToken):
+        case .picking:
             let pickerToken = model.pickerOperationToken
             GoogleDrivePickerView(
-                configuration: .init(
-                    accessToken: accessToken,
-                    developerKey: model.feature.pickerDeveloperKey,
-                    appID: model.feature.pickerAppID,
-                    mode: .files
-                ),
-                onPicked: { picks in
-                    model.picked(picks, pickerToken: pickerToken)
-                },
+                feature: model.feature,
+                accountID: model.accountID,
+                mode: .files,
+                fileIDs: GoogleDriveEventSaveModel.fileID(in: model.attachment.url).map { [$0] } ?? [],
+                onPicked: { model.picked([$0], pickerToken: pickerToken) },
                 onCancel: cancelAndDismiss,
-                onError: { _ in
-                    model.reportPickerFailure(pickerToken: pickerToken)
-                }
+                onError: { model.reportPickerFailure($0, pickerToken: pickerToken) }
             )
             .id(pickerToken)
         case .exportChoice(let formats):

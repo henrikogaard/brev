@@ -24,15 +24,30 @@ import FoundationNetworking
 /// user picks through the Google Picker or files Brev itself created,
 /// which is the privacy boundary ADR-0006 documents.
 ///
-/// Every call takes the account's access token explicitly so the
-/// client stays stateless; the session resolves tokens through the
-/// shared Google grant (the same path PIM features ride).
+/// Every call takes an access token explicitly so the client stays
+/// stateless. The token comes from the user's last visit to Google's
+/// page for choosing files (`GoogleOAuthFlow.chooseDriveFiles`).
 public struct GoogleDriveClient: Sendable {
     /// The `drive.file` scope — the narrowest grant that covers
     /// picking and saving user-selected files. Requested only when the
     /// user invokes a Drive action and confirms the opt-in.
     public static let scope =
         "https://www.googleapis.com/auth/drive.file"
+
+    static let folderMimeType = "application/vnd.google-apps.folder"
+
+    /// Whether an ID has only the characters Google uses in file IDs.
+    public static func isValidFileID(_ id: String) -> Bool {
+        !id.isEmpty && id.utf8.allSatisfy { byte in
+            switch byte {
+            case UInt8(ascii: "0") ... UInt8(ascii: "9"),
+                 UInt8(ascii: "A") ... UInt8(ascii: "Z"),
+                 UInt8(ascii: "a") ... UInt8(ascii: "z"),
+                 UInt8(ascii: "-"), UInt8(ascii: "_"): true
+            default: false
+            }
+        }
+    }
 
     /// Errors surfaced by the Drive path.
     public enum DriveError: Error, Sendable, Hashable, LocalizedError {
@@ -53,7 +68,7 @@ public struct GoogleDriveClient: Sendable {
             case .authenticationRequired:
                 String(
                     localized:
-                    "Brev no longer has access to Google Drive. Turn it on again from the attachment menu.",
+                    "Brev no longer has access to Google Drive. Open Google Drive again to continue.",
                     bundle: .module
                 )
             case .notFound:
@@ -112,7 +127,11 @@ public struct GoogleDriveClient: Sendable {
         /// exported rather than downloaded.
         public var isWorkspaceDocument: Bool {
             mimeType.hasPrefix("application/vnd.google-apps.")
-                && mimeType != "application/vnd.google-apps.folder"
+                && !isFolder
+        }
+
+        public var isFolder: Bool {
+            mimeType == GoogleDriveClient.folderMimeType
         }
 
         /// Whether Drive returned a shortcut rather than the selected file.
@@ -220,6 +239,21 @@ public struct GoogleDriveClient: Sendable {
     }
 
     // MARK: - Reads
+
+    /// The address of the Google account the token belongs to.
+    public func accountEmail(accessToken: String) async throws -> String {
+        struct About: Decodable {
+            struct User: Decodable { let emailAddress: String }
+            let user: User
+        }
+        guard let url = URL(string: Self.apiBase + "/about?fields=user(emailAddress)") else {
+            throw DriveError.invalidResponse
+        }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer " + accessToken, forHTTPHeaderField: "Authorization")
+        let (data, response) = try await send(request)
+        return try decode(About.self, data: data, response: response).user.emailAddress
+    }
 
     /// Metadata for one file the grant covers.
     public func metadata(

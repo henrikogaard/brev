@@ -230,7 +230,7 @@ struct MacDialogSnapshotTests {
         )
         snapshot("drive-permission", size: size) {
             GoogleDriveSheetChrome(title: title) {
-                GoogleDriveStep(problem: nil) { GoogleDriveOptInPrompt(isEnabling: false, onEnable: {}) }
+                GoogleDriveStep(problem: nil) { GoogleDriveOptInPrompt(onEnable: {}) }
             }
         }
         snapshot("drive-file", size: size) {

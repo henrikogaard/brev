@@ -531,7 +531,7 @@ including the Limited Use requirements. In particular:
 | `https://www.googleapis.com/auth/calendar.readonly` / `calendar.events` | Incremental opt-in (only when connecting Google Calendar read-only or with editing) | Sync and optionally create, update, or delete events in your Google Calendars |
 | `https://www.googleapis.com/auth/contacts.readonly` / `contacts` | Incremental opt-in (only when connecting Google Contacts read-only or with editing) | Sync and optionally create, update, or delete contacts in Google Contacts |
 | `https://www.googleapis.com/auth/tasks.readonly` / `tasks` | Incremental opt-in (only when connecting Google Tasks read-only or with editing) | Sync and optionally create, update, or delete items in Google Tasks |
-| `https://www.googleapis.com/auth/drive.file` | Incremental opt-in (only when attaching from or saving to Google Drive) | Access only the specific Google Drive files you choose in Google Picker or save from Brev |
+| `https://www.googleapis.com/auth/drive.file` | Incremental opt-in (only when attaching from or saving to Google Drive) | Access only the specific Google Drive files you choose on Google's page or save from Brev |
 
 When you choose Calendar, Contacts, or Tasks for a Gmail API account during
 setup or on the account's page in Settings → Accounts, Brev offers **Connect
@@ -825,17 +825,20 @@ credential intact.
 Gmail API accounts can attach files from Google Drive in compose and
 save message attachments to Google Drive from the reader. The event
 editor can also attach a Drive file to a calendar event as a link.
-All of these actions are off until you choose them, and the first use
-runs a fresh Google authorization that adds the narrow `drive.file`
-scope to the account's existing grant. If you decline, nothing
-changes.
+All of these actions are off until you choose them. Brev asks before it
+opens Google Drive the first time after each launch.
 
-`drive.file` only covers files you pick in Google's own file
-chooser and files Brev itself created — Brev cannot list or read the
-rest of your Drive. The chooser is hosted by Google: once you have turned
-Drive on for the account, a Drive sheet loads Google's picker script and
-hands it the account's access token, the app's Google API key, and app ID so the
-picked file can be shared with Brev.
+You choose files and folders on Google's own page, which opens in the
+system browser sheet. Brev sends Google the account's email address, so the
+page opens the right Drive, and the ID of the file when you save one that is
+attached to an event. Google asks for your permission each time, for the
+narrow `drive.file` scope alone. That scope only covers what you choose
+there and files Brev itself created, so Brev cannot list or read the rest of
+your Drive. Google then gives Brev access that lasts about an hour. Brev
+uses it to check that you chose from the same account, and to read, download
+or save what you chose. It is kept in memory only, never stored, and is
+separate from the account's mail sign-in. If you decline or close the page,
+nothing changes.
 
 After you pick a file to attach, Brev downloads it (or exports a
 Google Docs/Sheets/Slides file to the format you choose) and attaches
@@ -846,17 +849,16 @@ working cancel. Attach-as-link adds a Drive URL to the message body
 instead of the file bytes. Attaching to an event stores only the Drive
 link on the event — Brev never sends file bytes to the calendar
 provider. If you explicitly choose **Save to Google Drive** on a
-supported Drive-backed event attachment, Brev asks Google Picker to
-authorize that exact file, reads its metadata, downloads its bytes
+supported Drive-backed event attachment, Brev opens Google's page with
+that exact file, reads its metadata, downloads its bytes
 (or exports a Workspace document in the format you choose), and
 uploads a copy to the folder you select. This leaves the event link
 unchanged and does not require calendar write access. Generic external
 and CalDAV attachment URLs are not downloaded.
 
-**How to disable:** Do not choose the Drive actions. The grant can be
-removed in your Google account's third-party access settings; Brev
-detects a revoked or narrowed grant on the next call and asks before
-re-authorizing. Defaults to off.
+**How to disable:** Do not choose the Drive actions. You can remove what
+you have allowed in your Google account's third-party access settings,
+which also signs Brev out of that account's mail. Defaults to off.
 
 ### Gravatar (sender avatars)
 

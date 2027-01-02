@@ -70,14 +70,14 @@ struct GoogleDriveEventSaveTests {
                 url: "https://drive.google.com/file/d/file_1"
             ),
             accountID: "acct1",
-            feature: enabledFeature(),
+            feature: .testing(),
             files: files,
             payload: payload
         )
 
         #expect(await files.counts().metadata == 0)
         model.start()
-        await waitUntil { model.phase == .picking(accessToken: "token") }
+        await waitUntil { model.phase == .picking }
         #expect(await files.counts().metadata == 0)
 
         model.picked([
@@ -117,12 +117,12 @@ struct GoogleDriveEventSaveTests {
                 url: "https://drive.google.com/file/d/file_1"
             ),
             accountID: "acct1",
-            feature: enabledFeature(),
+            feature: .testing(),
             files: files,
             payload: payload
         )
         model.start()
-        await waitUntil { model.phase == .picking(accessToken: "token") }
+        await waitUntil { model.phase == .picking }
         model.picked([
             GoogleDrivePick(id: "file_1", name: "Agenda.pdf", mimeType: "application/pdf"),
         ])
@@ -152,7 +152,7 @@ struct GoogleDriveEventSaveTests {
                 url: "https://drive.google.com/file/d/file_1"
             ),
             accountID: "acct1",
-            feature: enabledFeature(scopes: ["openid"]),
+            feature: .testing(enabled: false),
             files: files
         )
         model.start()
@@ -177,7 +177,7 @@ struct GoogleDriveEventSaveTests {
                 url: "https://drive.google.com/file/d/file_1"
             ),
             accountID: "acct1",
-            feature: enabledFeature(),
+            feature: .testing(),
             files: files
         )
 
@@ -196,10 +196,7 @@ struct GoogleDriveEventSaveTests {
     @Test("superseded validation cannot publish late Picker state")
     func supersededValidationCannotPublishPickerState() async {
         let gate = GoogleDriveSaveTestGate()
-        let grant = GoogleDriveSaveTestGrant(
-            firstConfigurationGate: gate
-        )
-        await grant.enable()
+        let gatedAccount = GoogleDriveSaveTestAccount(firstConfigurationGate: gate)
         let files = RecordingDriveFiles(
             metadata: GoogleDriveClient.File(
                 id: "file_1",
@@ -207,12 +204,7 @@ struct GoogleDriveEventSaveTests {
                 mimeType: "application/pdf"
             )
         )
-        let feature = GoogleDriveFeature(
-            configuration: { _ in await grant.configuration() },
-            accessToken: { _ in "token" },
-            pickerDeveloperKey: "key",
-            pickerAppID: "app"
-        )
+        let feature = GoogleDriveFeature.testing { await gatedAccount.configuration() }
         let model = GoogleDriveEventSaveModel(
             attachment: PIMEventAttachment(
                 url: "https://drive.google.com/file/d/file_1"
@@ -231,7 +223,7 @@ struct GoogleDriveEventSaveTests {
             await Task.yield()
         }
 
-        #expect(model.phase == .picking(accessToken: "token"))
+        #expect(model.phase == .picking)
         #expect(model.pickerOperationToken == currentPickerToken)
         let counts = await files.counts()
         #expect(counts.metadata == 0)
@@ -253,7 +245,7 @@ struct GoogleDriveEventSaveTests {
                 url: "https://drive.google.com/file/d/file_1"
             ),
             accountID: "acct1",
-            feature: enabledFeature(),
+            feature: .testing(),
             files: files
         )
         model.start()
@@ -265,7 +257,8 @@ struct GoogleDriveEventSaveTests {
         await waitUntil { model.errorMessage != nil }
 
         #expect(model.authorizedFileID == nil)
-        #expect(model.pickerOperationToken != nil)
+        #expect(model.phase == .intent)
+        #expect(model.pickerOperationToken == nil)
         let counts = await files.counts()
         #expect(counts.metadata == 0)
         #expect(counts.download == 0)
@@ -274,8 +267,6 @@ struct GoogleDriveEventSaveTests {
 
     @Test("a revoked grant after Picker returns to opt-in without file calls")
     func revokedGrantStopsPickerOrchestration() async {
-        let grant = GoogleDriveSaveTestGrant()
-        await grant.enable()
         let files = RecordingDriveFiles(
             metadata: GoogleDriveClient.File(
                 id: "file_1",
@@ -283,12 +274,7 @@ struct GoogleDriveEventSaveTests {
                 mimeType: "application/pdf"
             )
         )
-        let feature = GoogleDriveFeature(
-            configuration: { _ in await grant.configuration() },
-            accessToken: { _ in "token" },
-            pickerDeveloperKey: "key",
-            pickerAppID: "app"
-        )
+        let feature = GoogleDriveFeature.testing()
         let model = GoogleDriveEventSaveModel(
             attachment: PIMEventAttachment(
                 url: "https://drive.google.com/file/d/file_1"
@@ -300,7 +286,7 @@ struct GoogleDriveEventSaveTests {
         model.start()
         await waitUntil { model.pickerOperationToken != nil }
         let token = model.pickerOperationToken
-        await grant.revoke()
+        feature.disable(accountID: "acct1")
         model.picked(
             [GoogleDrivePick(id: "file_1", name: "Agenda.pdf", mimeType: "application/pdf")],
             pickerToken: token
@@ -317,20 +303,16 @@ struct GoogleDriveEventSaveTests {
 
     @Test("A revoked grant during event metadata lookup drops the old picker and prevents download")
     func revokedDuringMetadata() async throws {
-        let grant = GoogleDriveSaveTestGrant()
-        await grant.enable()
         let gate = GoogleDriveSaveTestGate()
         let files = RecordingDriveFiles(
             metadata: GoogleDriveClient.File(id: "file_1", name: "Agenda.pdf", mimeType: "application/pdf"),
             metadataGate: gate
         )
+        let feature = GoogleDriveFeature.testing()
         let model = GoogleDriveEventSaveModel(
             attachment: PIMEventAttachment(url: "https://drive.google.com/file/d/file_1"),
             accountID: "acct1",
-            feature: GoogleDriveFeature(
-                configuration: { _ in await grant.configuration() },
-                accessToken: { _ in "token" }, pickerDeveloperKey: "key", pickerAppID: "app"
-            ),
+            feature: feature,
             files: files
         )
         model.start()
@@ -338,7 +320,7 @@ struct GoogleDriveEventSaveTests {
         let token = try #require(model.pickerOperationToken)
         model.picked([GoogleDrivePick(id: "file_1", name: "Agenda.pdf", mimeType: "application/pdf")], pickerToken: token)
         await gate.waitUntilEntered()
-        await grant.revoke()
+        feature.disable(accountID: "acct1")
         await gate.release()
         await waitUntil { model.phase == .optIn }
         #expect(model.errorMessage == GoogleDriveClient.DriveError.authenticationRequired.errorDescription)
@@ -362,7 +344,7 @@ struct GoogleDriveEventSaveTests {
                 url: "https://drive.google.com/file/d/file_1"
             ),
             accountID: "acct1",
-            feature: enabledFeature(),
+            feature: .testing(),
             files: files
         )
         model.start()
@@ -394,20 +376,10 @@ struct GoogleDriveEventSaveTests {
                 mimeType: "application/pdf"
             )
         )
-        let feature = GoogleDriveFeature(
-            configuration: { _ in
-                await gate.pause()
-                return GoogleOAuthAccountConfiguration(
-                    subject: "subject",
-                    email: "user@gmail.com",
-                    grantedScopes: [GoogleDriveClient.scope],
-                    platform: .macOS
-                )
-            },
-            accessToken: { _ in "token" },
-            pickerDeveloperKey: "key",
-            pickerAppID: "app"
-        )
+        let feature = GoogleDriveFeature.testing {
+            await gate.pause()
+            return GoogleDriveSaveTestAccount.configuration
+        }
         let model = GoogleDriveEventSaveModel(
             attachment: PIMEventAttachment(
                 url: "https://drive.google.com/file/d/file_1"
@@ -431,7 +403,7 @@ struct GoogleDriveEventSaveTests {
     @Test("dismissed opt-in cannot restart, but a fresh flow can")
     func dismissedEnableDoesNotRestartAndFreshFlowCanPrepare() async {
         let gate = GoogleDriveSaveTestGate()
-        let grant = GoogleDriveSaveTestGrant()
+        let account = GoogleDriveSaveTestAccount()
         let files = RecordingDriveFiles(
             metadata: GoogleDriveClient.File(
                 id: "file_1",
@@ -439,17 +411,7 @@ struct GoogleDriveEventSaveTests {
                 mimeType: "application/pdf"
             )
         )
-        let feature = GoogleDriveFeature(
-            configuration: { _ in await grant.configuration() },
-            enablement: { _ in
-                await gate.pause()
-                await grant.enable()
-            },
-            accessToken: { _ in "token" },
-            files: files,
-            pickerDeveloperKey: "key",
-            pickerAppID: "app"
-        )
+        let feature = GoogleDriveFeature.testing(enabled: false, files: files) { await account.configuration() }
         let oldPayload = GoogleDriveStagedPayload()
         let model = GoogleDriveEventSaveModel(
             attachment: PIMEventAttachment(
@@ -461,11 +423,15 @@ struct GoogleDriveEventSaveTests {
         )
         model.start()
         await waitUntil { model.phase == .optIn }
+        await account.pauseNext(at: gate)
         model.enable()
         await gate.waitUntilEntered()
         model.cancel()
         await gate.release()
-        await waitUntil { feature.isEnabling == false }
+        for _ in 0 ..< 20 {
+            await Task.yield()
+        }
+        #expect(!feature.isEnabled(accountID: "acct1"))
         model.start()
 
         #expect(model.phase == .finished)
@@ -481,6 +447,8 @@ struct GoogleDriveEventSaveTests {
             payload: freshPayload
         )
         freshModel.start()
+        await waitUntil { freshModel.phase == .optIn }
+        freshModel.enable()
         await waitUntil { freshModel.pickerOperationToken != nil }
         let pickerToken = freshModel.pickerOperationToken
         freshModel.picked(
@@ -504,7 +472,7 @@ struct GoogleDriveEventSaveTests {
                 mimeType: "application/pdf"
             )
         )
-        let feature = enabledFeature()
+        let feature = GoogleDriveFeature.testing()
         let model = GoogleDriveEventSaveModel(
             attachment: PIMEventAttachment(
                 url: "https://drive.google.com/file/d/file_1/view",
@@ -551,7 +519,7 @@ struct GoogleDriveEventSaveTests {
                 url: "https://docs.google.com/document/d/doc_1/edit"
             ),
             accountID: "acct1",
-            feature: enabledFeature(),
+            feature: .testing(),
             files: files
         )
         let format = try #require(
@@ -600,7 +568,7 @@ struct GoogleDriveEventSaveTests {
                 url: "https://drive.google.com/file/d/file_1/view"
             ),
             accountID: "acct1",
-            feature: enabledFeature(),
+            feature: .testing(),
             files: files
         )
         #expect(await authorize(model, fileID: "file_1"))
@@ -631,7 +599,7 @@ struct GoogleDriveEventSaveTests {
                     url: "https://drive.google.com/file/d/file_1"
                 ),
                 accountID: "acct1",
-                feature: enabledFeature(),
+                feature: .testing(),
                 files: files
             )
             #expect(await authorize(model, fileID: "file_1"))
@@ -661,7 +629,7 @@ struct GoogleDriveEventSaveTests {
                 url: "https://drive.google.com/file/d/file_1"
             ),
             accountID: "acct1",
-            feature: enabledFeature(),
+            feature: .testing(),
             files: files,
             isValid: { sourceIsValid }
         )
@@ -676,31 +644,16 @@ struct GoogleDriveEventSaveTests {
         #expect(await files.counts().download == 0)
     }
 
-    @Test("invalid live source prevents opt-in network work")
+    @Test("an event that changed cannot open Google Drive")
     func invalidSourceDoesNotEnableDrive() async {
-        let calls = GoogleDriveEnableCallCounter()
-        var sourceIsValid = false
-        let feature = GoogleDriveFeature(
-            configuration: { _ in
-                GoogleOAuthAccountConfiguration(
-                    subject: "subject",
-                    email: "user@gmail.com",
-                    grantedScopes: [GoogleDriveClient.scope],
-                    platform: .macOS
-                )
-            },
-            enablement: { _ in await calls.increment() },
-            accessToken: { _ in "token" },
-            pickerDeveloperKey: "key",
-            pickerAppID: "app"
-        )
+        let feature = GoogleDriveFeature.testing(enabled: false)
         let model = GoogleDriveEventSaveModel(
             attachment: PIMEventAttachment(
                 url: "https://drive.google.com/file/d/file_1"
             ),
             accountID: "acct1",
             feature: feature,
-            isValid: { sourceIsValid }
+            isValid: { false }
         )
 
         model.enable()
@@ -708,27 +661,9 @@ struct GoogleDriveEventSaveTests {
             await Task.yield()
         }
 
-        #expect(await calls.value == 0)
-        sourceIsValid = true
+        #expect(!feature.isEnabled(accountID: "acct1"))
+        #expect(model.phase == .intent)
         model.cancel()
-    }
-
-    private func enabledFeature(
-        scopes: Set<String> = [GoogleDriveClient.scope]
-    ) -> GoogleDriveFeature {
-        GoogleDriveFeature(
-            configuration: { _ in
-                GoogleOAuthAccountConfiguration(
-                    subject: "subject",
-                    email: "user@gmail.com",
-                    grantedScopes: scopes,
-                    platform: .macOS
-                )
-            },
-            accessToken: { _ in "token" },
-            pickerDeveloperKey: "key",
-            pickerAppID: "app"
-        )
     }
 
     private func authorize(
@@ -778,7 +713,7 @@ struct GoogleDrivePickerFailureRetryTests {
                 url: "https://drive.google.com/file/d/file_1"
             ),
             accountID: "acct1",
-            feature: enabledFeature(),
+            feature: .testing(),
             files: files,
             payload: payload
         )
@@ -786,10 +721,10 @@ struct GoogleDrivePickerFailureRetryTests {
         model.start()
         await waitUntil { model.pickerOperationToken != nil }
         let failedToken = model.pickerOperationToken
-        model.reportPickerFailure(pickerToken: failedToken)
+        model.reportPickerFailure("Google said no.", pickerToken: failedToken)
 
         #expect(model.phase == .intent)
-        #expect(model.errorMessage == "Google Drive couldn't get this file ready. Try again.")
+        #expect(model.errorMessage == "Google said no.")
         #expect(model.pickerOperationToken == nil)
         #expect(model.authorizedFileID == nil)
         #expect(payload.bytes == nil)
@@ -828,7 +763,7 @@ struct GoogleDrivePickerFailureRetryTests {
             accountID: "acct1",
             payload: payload,
             files: files,
-            feature: enabledFeature()
+            feature: .testing()
         )
 
         model.start()
@@ -851,22 +786,6 @@ struct GoogleDrivePickerFailureRetryTests {
         #expect(model.pickerOperationToken != failedToken)
         await expectNoFileCalls(files.counts())
         model.cancel()
-    }
-
-    private func enabledFeature() -> GoogleDriveFeature {
-        GoogleDriveFeature(
-            configuration: { _ in
-                GoogleOAuthAccountConfiguration(
-                    subject: "subject",
-                    email: "user@gmail.com",
-                    grantedScopes: [GoogleDriveClient.scope],
-                    platform: .macOS
-                )
-            },
-            accessToken: { _ in "token" },
-            pickerDeveloperKey: "key",
-            pickerAppID: "app"
-        )
     }
 
     private func waitUntil(
@@ -1032,28 +951,47 @@ enum GoogleDriveSaveTestFailure: Error, Equatable, LocalizedError {
     var errorDescription: String? { "Private provider response details" }
 }
 
-actor GoogleDriveSaveTestGrant {
-    private var isEnabled = false
-    private var firstConfigurationGate: GoogleDriveSaveTestGate?
+extension GoogleDriveFeature {
+    /// Drive for "acct1", where the user has already agreed to open it unless told otherwise.
+    static func testing(
+        enabled: Bool = true,
+        files: any DriveFileServing = RecordingDriveFiles(
+            metadata: .init(id: "file", name: "File", mimeType: "application/pdf")
+        ),
+        picker: Picker? = nil,
+        configuration: @escaping @Sendable () async -> GoogleOAuthAccountConfiguration? = {
+            GoogleDriveSaveTestAccount.configuration
+        }
+    ) -> GoogleDriveFeature {
+        let feature = GoogleDriveFeature(configuration: { _ in await configuration() }, files: files, picker: picker)
+        if enabled { feature.enable(accountID: "acct1") }
+        return feature
+    }
+}
+
+/// The stored Google sign-in, which can be held up once at a gate.
+actor GoogleDriveSaveTestAccount {
+    static let configuration = GoogleOAuthAccountConfiguration(
+        subject: "subject",
+        email: "user@gmail.com",
+        grantedScopes: [],
+        platform: .macOS
+    )
+
+    private var gate: GoogleDriveSaveTestGate?
 
     init(firstConfigurationGate: GoogleDriveSaveTestGate? = nil) {
-        self.firstConfigurationGate = firstConfigurationGate
+        gate = firstConfigurationGate
     }
+
+    func pauseNext(at gate: GoogleDriveSaveTestGate) { self.gate = gate }
 
     func configuration() async -> GoogleOAuthAccountConfiguration {
-        let gate = firstConfigurationGate
-        firstConfigurationGate = nil
-        if let gate { await gate.pause() }
-        return GoogleOAuthAccountConfiguration(
-            subject: "subject",
-            email: "user@gmail.com",
-            grantedScopes: isEnabled ? [GoogleDriveClient.scope] : [],
-            platform: .macOS
-        )
+        let current = gate
+        gate = nil
+        if let current { await current.pause() }
+        return Self.configuration
     }
-
-    func enable() { isEnabled = true }
-    func revoke() { isEnabled = false }
 }
 
 actor GoogleDriveSaveTestGate {
@@ -1079,13 +1017,5 @@ actor GoogleDriveSaveTestGate {
     func release() {
         releaseWaiter?.resume()
         releaseWaiter = nil
-    }
-}
-
-actor GoogleDriveEnableCallCounter {
-    private(set) var value = 0
-
-    func increment() {
-        value += 1
     }
 }

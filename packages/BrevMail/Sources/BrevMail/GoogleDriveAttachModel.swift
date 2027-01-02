@@ -22,16 +22,14 @@ import SwiftUI
 @MainActor
 final class GoogleDriveAttachModel {
     enum Step: Equatable {
-        /// Asking whether Drive is on for the account.
-        case starting
+        /// Asking whether to open Google Drive.
         case optIn
+        /// Google's page is open.
         case picking
         case chosen(GoogleDrivePick)
     }
 
-    private(set) var step: Step = .starting
-    /// The token the Google-hosted picker page needs.
-    private(set) var accessToken: String?
+    private(set) var step: Step
     /// The last failure. The sheets show it on every step.
     private(set) var errorMessage: String?
 
@@ -41,55 +39,25 @@ final class GoogleDriveAttachModel {
     init(accountID: BrevAccount.ID, feature: GoogleDriveFeature) {
         self.accountID = accountID
         self.feature = feature
+        step = feature.isEnabled(accountID: accountID) ? .picking : .optIn
     }
 
-    /// Opens the picker when the grant covers `drive.file` and this build
-    /// can show it. Stays on the opt-in step otherwise.
-    func start() async {
+    /// Opens Google's page once the user has agreed.
+    func enable() {
         errorMessage = nil
-        step = .starting
-        // Unless the picker opens, turning Drive on is the way forward.
-        defer { if step == .starting { step = .optIn } }
-        guard await feature.isEnabled(accountID: accountID) else { return }
-        guard await feature.canPresentPicker(accountID: accountID),
-              let provider = feature.accessToken
-        else {
-            errorMessage = String(
-                localized: "This version of Brev can't show your Google Drive files.",
-                bundle: .module
-            )
-            return
-        }
-        do {
-            accessToken = try await provider(accountID)
-            step = .picking
-        } catch {
-            errorMessage = (error as? LocalizedError)?.errorDescription
-                ?? String(localized: "Couldn't connect to Google Drive.", bundle: .module).explained(by: error)
-        }
+        feature.enable(accountID: accountID)
+        step = .picking
     }
 
-    /// Runs the opt-in the user asked for, then opens the picker.
-    func enable() async {
-        errorMessage = nil
-        do {
-            try await feature.enable(accountID: accountID)
-        } catch {
-            errorMessage = feature.lastError
-            step = .optIn
-            return
-        }
-        await start()
-    }
-
-    func picked(_ picks: [GoogleDrivePick]) {
-        guard let pick = picks.first else { return }
+    func picked(_ pick: GoogleDrivePick) {
         errorMessage = nil
         step = .chosen(pick)
     }
 
+    /// Goes back to the first step, so Google's page opens again only when asked.
     func pickerFailed(_ message: String) {
         errorMessage = message
+        step = .optIn
     }
 
     func pickAgain() {

@@ -51,7 +51,7 @@ case Google asks for one.
 | `https://www.googleapis.com/auth/contacts` | Sensitive | Incremental opt-in (Contacts editing) | `PIMSource.swift`, `GooglePeopleContactWriter.swift` | Create, edit, and delete Google Contacts (and contact photos when explicitly edited) when the user enables editing. |
 | `https://www.googleapis.com/auth/tasks.readonly` | Sensitive | Incremental opt-in (read-only Tasks) | `PIMSource.swift`, `GoogleTaskSync.swift` | Display Google Tasks inside Brev's Tasks workspace and Today view. |
 | `https://www.googleapis.com/auth/tasks` | Sensitive | Incremental opt-in (Tasks editing) | `PIMSource.swift`, `GoogleTaskWriter.swift` | Create, edit, complete, move, and delete Google Tasks when the user enables editing. |
-| `https://www.googleapis.com/auth/drive.file` | Non-sensitive | Incremental opt-in on Drive attach/save | `GoogleDriveClient.swift`, `GoogleDriveFeature.swift` | Attach files explicitly selected via Google Picker or save attachments to Drive; never reads unselected Drive files. |
+| `https://www.googleapis.com/auth/drive.file` | Non-sensitive | Incremental opt-in on Drive attach/save | `GoogleDriveClient.swift`, `GoogleDriveFeature.swift` | Attach files explicitly selected on Google's page or save attachments to Drive; never reads unselected Drive files. |
 
 ### Submission phasing option
 
@@ -257,8 +257,8 @@ calls the spam command **Delete Junk Mail**:
      `calendar.*`, `contacts.*`, `tasks.*`).
    - Show an event, contact, and task synced and one edit saved back.
 6. **Google Drive Picker (`drive.file`, if in submission) (3:30–4:00):**
-   - In Compose, choose Attach from Google Drive, show the `drive.file` consent
-     prompt, pick a single file in Google Picker, and show it attached.
+   - In Compose, choose Attach from Google Drive, show Google's `drive.file`
+     consent, pick a single file on Google's page, and show it attached.
 7. **Sign-out & data deletion (4:00–4:30):**
    - Open Settings → Accounts → Remove Google account. Explain that Brev wipes
      local SQLite records, pending queues, and Keychain tokens and sends a

@@ -25,12 +25,14 @@ sensitive/restricted data-access verification.
 
 ## Drive build values
 
-Create a dedicated API key in the OAuth clients' Cloud project. Restrict it to
-Google Picker API and Google Drive API. The native picker hosts its page with
-`https://drive.google.com` as its base URL; when applying website restrictions,
-include `https://drive.google.com/*` and `https://docs.google.com/*`, then verify
-that the actual WKWebView requests satisfy those restrictions on both platforms.
-Do not broaden OAuth access beyond `drive.file` to repair a picker failure.
+Brev opens Google's file chooser through the sign-in page with the platform's
+own OAuth client, so choosing Drive files needs no API key. Google Picker API
+and Google Drive API must be enabled in the OAuth clients' Cloud project. Do not
+broaden OAuth access beyond `drive.file` to repair a chooser failure.
+
+Brev 0.3.0 and earlier show the chooser inside the app and need the two values
+below. Keep the API key restricted to Google Picker API and Google Drive API
+until those versions are retired.
 
 Set these values in the ignored `.env.local`, with file permissions `600`:
 

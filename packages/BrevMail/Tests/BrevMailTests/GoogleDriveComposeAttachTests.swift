@@ -54,58 +54,6 @@ struct GoogleDriveComposeAttachTests {
         }
     }
 
-    /// The account's stored Google grant, as the session keeps it.
-    private actor Grant {
-        enum Consent { case accepted, declined, cancelled }
-
-        private var scopes: Set<String>
-        private let consent: Consent
-        private var tokenError: (any Error)?
-
-        init(enabled: Bool = true, consent: Consent = .accepted, tokenError: (any Error)? = nil) {
-            scopes = enabled ? [GoogleDriveClient.scope] : ["https://mail.google.com/"]
-            self.consent = consent
-            self.tokenError = tokenError
-        }
-
-        var configuration: GoogleOAuthAccountConfiguration {
-            GoogleOAuthAccountConfiguration(
-                subject: "sub", email: "user@gmail.com", grantedScopes: scopes, platform: .macOS
-            )
-        }
-
-        func authorize() throws {
-            switch consent {
-            case .accepted: scopes.insert(GoogleDriveClient.scope)
-            case .declined: throw Failure(message: "Google did not grant Drive access.")
-            case .cancelled: throw Failure(message: "Sign-in was cancelled.")
-            }
-        }
-
-        func failTokens(with error: (any Error)?) { tokenError = error }
-
-        func token() throws -> String {
-            if let tokenError { throw tokenError }
-            return "token"
-        }
-    }
-
-    private struct Failure: LocalizedError {
-        let message: String
-        var errorDescription: String? { message }
-    }
-
-    private func feature(_ grant: Grant, drive: Drive = Drive(), developerKey: String = "key") -> GoogleDriveFeature {
-        GoogleDriveFeature(
-            configuration: { _ in await grant.configuration },
-            enablement: { _ in try await grant.authorize() },
-            accessToken: { _ in try await grant.token() },
-            files: files(drive),
-            pickerDeveloperKey: developerKey,
-            pickerAppID: "12345"
-        )
-    }
-
     private func files(_ drive: Drive) -> GoogleDriveFileService {
         GoogleDriveFileService(
             client: GoogleDriveClient(transport: { try await drive.answer($0) }),
@@ -308,89 +256,36 @@ struct GoogleDriveComposeAttachTests {
 
     // MARK: - Opt-in and picker
 
-    @Test("Drive stays off until the user enables it")
-    func optIn() async {
-        let model = GoogleDriveAttachModel(accountID: "acct1", feature: feature(Grant(enabled: false)))
-
-        await model.start()
+    @Test("Google's page opens only after the user agrees, and directly the next time")
+    func optIn() {
+        let feature = GoogleDriveFeature.testing(enabled: false)
+        let model = GoogleDriveAttachModel(accountID: "acct1", feature: feature)
         #expect(model.step == .optIn)
-        #expect(model.accessToken == nil)
-        #expect(model.errorMessage == nil)
 
-        await model.enable()
+        model.enable()
+
         #expect(model.step == .picking)
-        #expect(model.accessToken == "token")
-        #expect(model.errorMessage == nil)
+        #expect(GoogleDriveAttachModel(accountID: "acct1", feature: feature).step == .picking)
+        #expect(GoogleDriveAttachModel(accountID: "other", feature: feature).step == .optIn)
     }
 
-    @Test("a denied or cancelled consent keeps Drive off and says why", arguments: [true, false])
-    func refusedConsent(isCancelled: Bool) async {
-        let drive = Drive()
-        let grant = Grant(enabled: false, consent: isCancelled ? .cancelled : .declined)
-        let model = GoogleDriveAttachModel(accountID: "acct1", feature: feature(grant, drive: drive))
-
-        await model.enable()
-
-        #expect(model.step == .optIn)
-        #expect(model.accessToken == nil)
-        #expect(model.errorMessage == (isCancelled ? "Sign-in was cancelled." : "Google did not grant Drive access."))
-        #expect(await drive.requests.isEmpty)
-    }
-
-    @Test("a revoked grant is explained on the first step, and enabling again recovers")
-    func revokedGrant() async {
-        let grant = Grant(tokenError: GoogleDriveClient.DriveError.authenticationRequired)
-        let model = GoogleDriveAttachModel(accountID: "acct1", feature: feature(grant))
-
-        await model.start()
-        #expect(model.step == .optIn)
-        #expect(model.errorMessage == GoogleDriveClient.DriveError.authenticationRequired.errorDescription)
-
-        await grant.failTokens(with: nil)
-        await model.enable()
-        #expect(model.step == .picking)
-        #expect(model.errorMessage == nil)
-    }
-
-    @Test("opening the sheet offline is explained on the first step")
-    func offlineStart() async {
-        let model = GoogleDriveAttachModel(
-            accountID: "acct1",
-            feature: feature(Grant(tokenError: GoogleDriveClient.DriveError.transportFailed))
-        )
-
-        await model.start()
-
-        #expect(model.step == .optIn)
-        #expect(model.errorMessage == GoogleDriveClient.DriveError.transportFailed.errorDescription)
-    }
-
-    @Test("a build without picker credentials says so instead of opening an empty picker")
-    func missingPickerKey() async {
-        let model = GoogleDriveAttachModel(accountID: "acct1", feature: feature(Grant(), developerKey: ""))
-
-        await model.start()
-
-        #expect(model.step == .optIn)
-        #expect(model.errorMessage == "This version of Brev can't show your Google Drive files.")
-    }
-
-    @Test("a picker error is shown until the user picks a file")
-    func pickerError() async {
-        let model = GoogleDriveAttachModel(accountID: "acct1", feature: feature(Grant()))
+    @Test("a failure is shown where the user can try again")
+    func pickerError() {
+        let model = GoogleDriveAttachModel(accountID: "acct1", feature: .testing())
         let file = pick("Budget.pdf", "application/pdf")
-        await model.start()
 
-        model.pickerFailed("The picker could not load.")
+        model.pickerFailed("Google didn't answer.")
+        #expect(model.step == .optIn)
+        #expect(model.errorMessage == "Google didn't answer.")
+
+        model.enable()
         #expect(model.step == .picking)
-        #expect(model.errorMessage == "The picker could not load.")
-
-        model.picked([file])
-        #expect(model.step == .chosen(file))
         #expect(model.errorMessage == nil)
+
+        model.picked(file)
+        #expect(model.step == .chosen(file))
 
         model.pickAgain()
         #expect(model.step == .picking)
-        #expect(model.errorMessage == nil)
     }
 }

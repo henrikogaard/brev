@@ -56,6 +56,17 @@
         }
       }
     },
+    "Brev no longer has access to Google Drive. Open Google Drive again to continue.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev har ikke lenger tilgang til Google Disk. Åpne Google Disk på nytt for å fortsette."
+          }
+        }
+      }
+    },
     "Drafts": {
       "extractionState": "manual",
       "localizations": {
@@ -85,6 +96,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Flagget"
+          }
+        }
+      }
+    },
+    "Google Drive didn't give Brev access to what you chose. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Disk ga ikke Brev tilgang til det du valgte. Prøv igjen."
+          }
+        }
+      }
+    },
+    "Google Drive didn't say what you chose. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Disk sa ikke hva du valgte. Prøv igjen."
           }
         }
       }
@@ -173,6 +206,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Microsoft-innlogging ble avbrutt."
+          }
+        }
+      }
+    },
+    "Nothing was chosen in Google Drive.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingenting ble valgt i Google Disk."
           }
         }
       }
@@ -272,6 +316,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Den Drive-filen er ikke lenger tilgjengelig for Brev."
+          }
+        }
+      }
+    },
+    "That was another Google account. Choose %@ on Google's page.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det var en annen Google-konto. Velg %@ på Googles side."
           }
         }
       }
@@ -987,17 +1042,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Brev fikk ikke kontakt med Google Disk. Sjekk tilkoblingen, og prøv igjen."
-          }
-        }
-      }
-    },
-    "Brev no longer has access to Google Drive. Turn it on again from the attachment menu.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev har ikke lenger tilgang til Google Disk. Slå den på igjen fra vedleggsmenyen."
           }
         }
       }

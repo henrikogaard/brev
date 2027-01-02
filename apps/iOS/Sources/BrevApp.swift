@@ -950,19 +950,12 @@ extension AppSession {
                 googlePIMAccessTokenProvider: { accountID in
                     try await gmailConnector.accessToken(for: accountID)
                 },
-                // #14: Drive rides the shared grant — the drive.file
-                // scope is unioned in only when the user confirms the
-                // opt-in from an attachment action.
-                googleDriveEnablementCoordinator: { accountID in
-                    try await gmailConnector.enablePIMFeature(
-                        accountID: accountID,
-                        additionalScopes: [GoogleDriveClient.scope],
-                        authorize: { scopes in
-                            try await GoogleOAuthFlow().signIn(
-                                presentationContext: oauthPresentationAnchor(),
-                                additionalScopes: scopes
-                            )
-                        }
+                // #14: each choice in Google Drive opens Google's own page,
+                // which asks for drive.file alone. The mail grant is unchanged.
+                googleDrivePicker: { request in
+                    try await GoogleOAuthFlow().chooseDriveFiles(
+                        request,
+                        presentationContext: oauthPresentationAnchor()
                     )
                 },
                 // Gmail auto-reply, filters and Block Sender need the settings
@@ -982,14 +975,6 @@ extension AppSession {
                 googleDriveConfigurationProvider: { accountID in
                     await gmailConfigurationStore.configuration(for: accountID)
                 },
-                googleDrivePickerDeveloperKey:
-                Bundle.main.object(
-                    forInfoDictionaryKey: "BREV_GOOGLE_API_KEY"
-                ) as? String ?? "",
-                googleDrivePickerAppID:
-                Bundle.main.object(
-                    forInfoDictionaryKey: "BREV_GOOGLE_APP_ID"
-                ) as? String ?? "",
                 microsoftOAuthAccountProvisioningCoordinator: { result in
                     let connected = try await microsoftGraphConnector.provision(result)
                     return AppSession.LoginResult(
