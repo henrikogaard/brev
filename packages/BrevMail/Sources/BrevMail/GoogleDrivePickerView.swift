@@ -61,8 +61,28 @@ struct GoogleDrivePickerView: View {
     let onCancel: () -> Void
     /// Receives a message for the user.
     let onError: (String) -> Void
+    /// Whether the user has read how to choose a folder by touch.
+    @State private var hintRead = false
 
     var body: some View {
+        if mode == .folder, Self.needsFolderHint, !hintRead {
+            GoogleDriveFolderHint { hintRead = true }
+        } else {
+            waiting
+        }
+    }
+
+    /// With a pointer, one click chooses a folder on Google's page. With a
+    /// finger, a tap opens the folder, and only touch and hold chooses it.
+    private static var needsFolderHint: Bool {
+        #if os(iOS)
+        true
+        #else
+        false
+        #endif
+    }
+
+    private var waiting: some View {
         BrevLoadingState(String(localized: "Waiting for Google…", bundle: .module))
             .task {
                 do {

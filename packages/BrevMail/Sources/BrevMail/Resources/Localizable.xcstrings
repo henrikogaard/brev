@@ -5091,6 +5091,17 @@
         }
       }
     },
+    "Choose a folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg en mappe"
+          }
+        }
+      }
+    },
     "Choose a folder for the attachments" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -14203,6 +14214,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "På dato"
+          }
+        }
+      }
+    },
+    "On Google's page, touch and hold a folder, then tap the blue button. If you have no folders, make one in Google Drive first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trykk og hold på en mappe på Googles side, og trykk så på den blå knappen. Har du ingen mapper, må du lage en i Google Disk først."
           }
         }
       }

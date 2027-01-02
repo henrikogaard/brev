@@ -37,6 +37,24 @@ struct GoogleDriveOptInPrompt: View {
     }
 }
 
+/// Says how to choose a folder by touch, before Google's page covers the sheet.
+struct GoogleDriveFolderHint: View {
+    let onContinue: () -> Void
+
+    var body: some View {
+        BrevEmptyState(
+            title: String(localized: "Choose a folder", bundle: .module),
+            message: String(
+                localized: "On Google's page, touch and hold a folder, then tap the blue button. If you have no folders, make one in Google Drive first.",
+                bundle: .module
+            ),
+            systemImage: "folder",
+            actionTitle: String(localized: "Open Google Drive", bundle: .module).askingFirst,
+            onAction: onContinue
+        )
+    }
+}
+
 /// One step of a Drive sheet, with why the last one failed above it.
 struct GoogleDriveStep<Content: View>: View {
     let problem: String?

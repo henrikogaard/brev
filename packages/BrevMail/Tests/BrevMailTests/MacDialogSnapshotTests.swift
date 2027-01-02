@@ -233,6 +233,12 @@ struct MacDialogSnapshotTests {
                 GoogleDriveStep(problem: nil) { GoogleDriveOptInPrompt(onEnable: {}) }
             }
         }
+        // Shown on iPhone and iPad, where a tap on Google's page opens a folder.
+        snapshot("drive-folder-hint", size: size) {
+            GoogleDriveSheetChrome(title: "Save to Google Drive") {
+                GoogleDriveStep(problem: nil) { GoogleDriveFolderHint(onContinue: {}) }
+            }
+        }
         snapshot("drive-file", size: size) {
             GoogleDriveSheetChrome(title: title) {
                 GoogleDriveStep(problem: "Google Drive didn't answer. Check your internet connection and try again.") {

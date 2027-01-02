@@ -154,7 +154,7 @@ All notable changes to Brev are documented here.
 - If Brev closes while it checks the servers of a new IMAP account, the account isn't added until you sign in again. Signing in again to an account keeps the password that works until the new one is accepted. Before, an unchecked account or password was saved, and Brev could wait a long time for it at the next start.
 - All Attachments, Subscriptions, Smart Views and saved searches show cached results at once and say when a list is incomplete.
 - On iPhone and iPad, **Sign In** for an account restored from a backup opens the sign-in for that account, and **Manage Smart Views** opens Smart Views. Before, the first did nothing and the second opened the front page of Settings.
-- Attaching from and saving to Google Drive opens Google's own page, where you choose the file or folder. Before, the list of files could stay empty. Google asks for permission each time, and Brev keeps the access only while it is open.
+- Attaching from and saving to Google Drive opens Google's own page, where you choose the file or folder. Before, the list of files could stay empty. Google asks for permission each time, and Brev keeps the access only while it is open. On iPhone and iPad, Brev first says how to choose a folder there.
 - Older Gmail messages keep their sender and subject when Brev removes their text from the device. Before, they could show as “Unknown sender” without a subject. Brev gets the missing ones back from Gmail during the next syncs.
 - Archive, Delete, Move, Mark as Read and Unflag on a collapsed conversation that you have checked include all its messages in that folder. Before, they only took the newest one.
 - On Mac, **Recent mail** from a sender updates when mail arrives, moves or is deleted.
