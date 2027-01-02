@@ -1545,13 +1545,17 @@ public final class MailboxToolRuntime {
                             }
                             affectedCount += batch.count
                         } catch {
-                            failedCount += batch.count
+                            // The server can have moved some of them before it stopped. Those have no Undo.
+                            let moved = Self.completedCount(in: error)
+                            affectedCount += moved
+                            missingUndoCount += moved
+                            failedCount += batch.count - moved
                             if firstFailure == nil {
                                 firstFailure = error
                             }
                             warnings.append(
                                 String(
-                                    localized: "\(batch.count) messages in “\(sourceFolder.name)” couldn't be moved.",
+                                    localized: "\(batch.count - moved) messages in “\(sourceFolder.name)” couldn't be moved.",
                                     bundle: .module
                                 ).explained(by: error)
                             )
@@ -1578,13 +1582,15 @@ public final class MailboxToolRuntime {
                             try await backend.move(messageIDs: batch, to: destination)
                             affectedCount += batch.count
                         } catch {
-                            failedCount += batch.count
+                            let moved = Self.completedCount(in: error)
+                            affectedCount += moved
+                            failedCount += batch.count - moved
                             if firstFailure == nil {
                                 firstFailure = error
                             }
                             warnings.append(
                                 String(
-                                    localized: "\(batch.count) messages in “\(sourceFolder.name)” couldn't be moved.",
+                                    localized: "\(batch.count - moved) messages in “\(sourceFolder.name)” couldn't be moved.",
                                     bundle: .module
                                 ).explained(by: error)
                             )
@@ -1617,8 +1623,16 @@ public final class MailboxToolRuntime {
                         "One or more planned messages are no longer in Trash. Preview a fresh deletion plan before confirming."
                     )
                 }
-                try await backend.delete(messageIDs: ids)
-                affectedCount = ids.count
+                do {
+                    try await backend.delete(messageIDs: ids)
+                    affectedCount = ids.count
+                } catch let error as PartialMutationError where !error.completedMessageIDs.isEmpty {
+                    affectedCount = error.completedMessageIDs.count
+                    failedCount = ids.count - affectedCount
+                    warnings.append(
+                        String(localized: "\(failedCount) messages couldn't be deleted.", bundle: .module).explained(by: error)
+                    )
+                }
             }
         }
 
@@ -1648,6 +1662,11 @@ public final class MailboxToolRuntime {
             undoDescription: undoDescription,
             warnings: warnings
         )
+    }
+
+    /// How many messages the server had changed when it stopped.
+    private static func completedCount(in error: any Error) -> Int {
+        (error as? PartialMutationError)?.completedMessageIDs.count ?? 0
     }
 
     /// Marks messages read/unread and/or flagged/unflagged after explicit confirmation.

@@ -741,4 +741,91 @@ struct MicrosoftGraphDataSafetyTests {
             #expect(cached?.labels == expected)
         }
     }
+
+    // MARK: Files, emptying and search
+
+    @Test("a message whose files cannot be listed fails to load instead of losing them")
+    func failedAttachmentListIsNotStored() async throws {
+        let fixture = try await Self.makeFixture { client in
+            await client.seedMessages([Self.message("m1")], scopeKey: "me")
+            await client.seedAttachment(
+                MicrosoftGraphAttachment(id: "a1", name: "Brief.pdf", contentBytes: "UERG"), for: "m1"
+            )
+        }
+        await fixture.client.failNext("listAttachments", with: .networkFailure)
+        await #expect(throws: MailBackendError.self) {
+            _ = try await fixture.backend.body(for: "m1", sourceID: fixture.source)
+        }
+        let body = try await fixture.backend.body(for: "m1", sourceID: fixture.source)
+        #expect(body.attachments.map(\.name) == ["Brief.pdf"])
+    }
+
+    @Test("emptying a folder deletes the messages on every page")
+    func emptyingDeletesEveryPage() async throws {
+        let fixture = try await Self.makeFixture { client in
+            await client.seedMessages((0 ..< 250).map { Self.message("t\($0)", in: "trash") }, scopeKey: "me")
+        }
+        try await fixture.backend.flushFolder(id: "trash", sourceID: fixture.source)
+        #expect(await fixture.client.onServer(in: "trash").isEmpty)
+    }
+
+    @Test("emptying a folder keeps the messages that a failure left on the server")
+    func partialEmptyKeepsTheRest() async throws {
+        let fixture = try await Self.makeFixture { client in
+            await client.seedMessages((0 ..< 30).map { Self.message("t\($0)", in: "trash") }, scopeKey: "me")
+        }
+        let trash = try #require(try await fixture.backend.folders().first { $0.id == "trash" })
+        _ = try await fixture.backend.messages(in: trash, sourceID: fixture.source, pageToken: nil)
+        await fixture.client.failNext("deleteMessage:me:t25", with: .networkFailure)
+        do {
+            try await fixture.backend.flushFolder(id: "trash", sourceID: fixture.source)
+            Issue.record("The failure was not reported")
+        } catch {
+            #expect((error as? PartialMutationError)?.completedMessageIDs.count == 29)
+        }
+        let cached = try await fixture.backend.cachedMessageHeaders(in: trash, sourceID: fixture.source)
+        #expect(cached.map(\.id) == ["t25"])
+        #expect(await fixture.client.onServer(in: "trash").map(\.id) == ["t25"])
+    }
+
+    @Test("a folder list that stopped early removes no folders and continues on the next sync")
+    func unfinishedFolderListKeepsFolders() async throws {
+        let fixture = try await Self.makeFixture()
+        await fixture.backend.disconnect()
+        try await fixture.store.setFolderDeltaLink(nil, accountID: fixture.accountID, mailboxKey: "me")
+        let next = "https://graph.microsoft.com/v1.0/me/mailFolders/delta?$skiptoken=p101"
+        await fixture.client.queueFolderDelta(MicrosoftGraphFolderDeltaResult(
+            upserted: [MicrosoftGraphMailFolder(id: "extra", displayName: "Extra")],
+            removedIDs: [], deltaLink: nil, nextLink: next
+        ))
+        try await fixture.backend.connect()
+        let ids = try await Set(fixture.backend.folders(in: fixture.source).map(\.id))
+        #expect(ids.isSuperset(of: ["inbox", "sent", "archive", "extra"]))
+        await fixture.backend.disconnect()
+        try await fixture.backend.connect()
+        #expect(await fixture.client.requestedFolderDeltaLinks.last == next)
+    }
+
+    @Test("a server search for unread mail alone asks the server")
+    func unreadSearchAsksTheServer() async throws {
+        let fixture = try await Self.makeFixture { client in
+            await client.seedMessages([Self.message("m1")], scopeKey: "me")
+        }
+        let hits = try await fixture.backend.search(
+            SearchQuery(isUnread: true, execution: .serverOnly), sourceID: fixture.source
+        )
+        #expect(await fixture.client.calls("filter:") == ["filter:me:isRead eq false"])
+        #expect(hits.map(\.id) == ["m1"])
+    }
+
+    @Test("a server search continues past the first page")
+    func searchReadsMorePages() async throws {
+        let fixture = try await Self.makeFixture { client in
+            await client.seedMessages((0 ..< 150).map { Self.message("m\($0)", subject: "Budget") }, scopeKey: "me")
+        }
+        let hits = try await fixture.backend.search(
+            SearchQuery(text: "budget", execution: .serverOnly), sourceID: fixture.source
+        )
+        #expect(hits.count == 150)
+    }
 }

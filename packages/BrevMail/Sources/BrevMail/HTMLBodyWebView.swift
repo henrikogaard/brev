@@ -219,7 +219,7 @@ final class HTMLBodyWebViewStore: ObservableObject {
         let prefs = WKWebpagePreferences()
         prefs.allowsContentJavaScript = false
         config.defaultWebpagePreferences = prefs
-        for script in [HTMLBodyDocument.readerLayout, HTMLBodyDocument.settleColors, HTMLBodyDocument.fitToWidth] {
+        for script in HTMLBodyDocument.scripts {
             config.userContentController.addUserScript(WKUserScript(
                 source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
             ))
@@ -1583,11 +1583,14 @@ extension WebViewRepresentable {
                 }
             }
             updateReaderTools(webView)
-            remeasure(webView)
-            parent.onDidFinishRendering()
-            #if os(iOS)
-            reportFirstFrame(webView)
-            #endif
+            // The message appears at its real height, so what is below it does not jump.
+            remeasure(webView) { [weak self, weak webView] in
+                guard let self, let webView, generation == loadGeneration else { return }
+                parent.onDidFinishRendering()
+                #if os(iOS)
+                reportFirstFrame(webView)
+                #endif
+            }
         }
 
         #if os(iOS)
@@ -1657,7 +1660,8 @@ extension WebViewRepresentable {
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80), execute: workItem)
         }
 
-        func remeasure(_ webView: WKWebView) {
+        /// - Parameter completion: Runs when the height is in place, or when it can't be measured.
+        func remeasure(_ webView: WKWebView, completion: (@MainActor () -> Void)? = nil) {
             guard painted, webView.navigationDelegate === self else { return }
             let generation = loadGeneration
             measurementID &+= 1
@@ -1670,11 +1674,13 @@ extension WebViewRepresentable {
                 "return globalThis.brevFit ? brevFit(cap) : { height: document.body.scrollHeight, isTooWide: false };",
                 arguments: ["cap": Self.maxContentHeight], in: nil, in: .defaultClient
             ) { [weak self, weak webView] result in
-                guard case .success(let value) = result, let report = value as? [String: Any],
-                      let height = report["height"] as? CGFloat, height > 0 else { return }
+                let report = (try? result.get()) as? [String: Any]
                 MainActor.assumeIsolated {
                     guard let self, let webView, generation == self.loadGeneration,
-                          measurement == self.measurementID, webView.navigationDelegate === self else { return }
+                          webView.navigationDelegate === self else { return }
+                    defer { completion?() }
+                    guard let report, let height = report["height"] as? CGFloat, height > 0,
+                          completion != nil || measurement == self.measurementID else { return }
                     self.parent.measuredHeight = min(max(height, 80), Self.maxContentHeight)
                     #if canImport(AppKit)
                     // Same self-size-cap rule as iOS below: the outer scroll
@@ -1888,7 +1894,9 @@ enum HTMLBodyLoadPlan: Equatable {
         guard case .original(blocksRemoteSubresources: true) = self else {
             return baseHTML
         }
+        // `<link rel="dns-prefetch">` looks up a server name without a request that the rule list could stop.
         let rewritten = MessageRemoteContentDetector.replacingBlockedRemoteImages(baseHTML)
+            .replacingOccurrences(of: "<link", with: "<x-link", options: [.caseInsensitive, .literal])
         if rewritten != baseHTML, !HTMLBodyDocument.containsHTMLMarkup(rewritten) {
             return rewritten + "<span></span>"
         }
@@ -1955,9 +1963,14 @@ enum HTMLBodyDocument {
     if (quote && quote.previousElementSibling && quote.previousElementSibling.textContent.trim() &&
         (quote.textContent.length > 600 || quote.innerText.split('\n').length >= 6)) {
         globalThis.brevHistory = quote;
-        quote.hidden = true;
     }
     """#
+
+    /// Folds the reply history. Hidden elements have no width, so this comes after the colors, which depend on it.
+    static let foldHistory = "if (globalThis.brevHistory) globalThis.brevHistory.hidden = true;"
+
+    /// What runs when a message has loaded, in this order.
+    static let scripts = [readerLayout, settleColors, foldHistory, fitToWidth]
 
     /// Find runs only in the isolated client world. The query is an
     /// argument, never source. Ranges don't modify sender markup or links.

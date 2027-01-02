@@ -767,8 +767,13 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             .map(\.id)
             .filter { !currentFolderIDs.contains($0) }
         guard !removedFolderIDs.isEmpty else { return }
+        await clearCaches(ofFolders: removedFolderIDs)
+    }
 
-        for folderID in removedFolderIDs {
+    /// Forgets the mail cached for these folders and leaves every other folder alone.
+    private func clearCaches(ofFolders folderIDs: [Folder.ID]) async {
+        for folderID in folderIDs {
+            threadResolutionLock.withLock { threadResolvers[folderID] = nil }
             if headerCache is IndexedIMAPMailboxHeaderCache {
                 await sourceCache?.removeSources(inFolder: folderID, accountID: account.id, exceptMessageIDs: [])
             } else if let snapshot = await cachedHeaderSnapshot(folderID: folderID) {
@@ -782,6 +787,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             fallbackHeaderSearchFTS?.clearFolder(folderID)
             await localSearchIndex?.clearFolder(folderID: folderID, account: account)
         }
+        await state.recordCacheReset()
     }
 
     public func disconnect() async {
@@ -1079,10 +1085,11 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let currentFolder = await state.folder(id: id)
         let parentID = currentFolder?.parentID ?? Self.parentFolderID(from: id)
         let newFolderID = await folderID(name: name, parentID: parentID)
+        let staleFolderIDs = await state.folderAndSubfolderIDs(of: id)
         try await withAuthenticatedOAuthRetry { credential in
             try await renameFolderOperation(self.configuration, credential, id, newFolderID)
         }
-        await clearLocalCaches()
+        await clearCaches(ofFolders: staleFolderIDs)
         try await connect()
         return await state.folder(id: newFolderID) ?? Folder(
             id: newFolderID,
@@ -1107,10 +1114,11 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             throw MailBackendError.notSupported(.folderDelete)
         }
         try await prepareIndexedHeaderCaches(folderIDs: [id])
+        let staleFolderIDs = await state.folderAndSubfolderIDs(of: id)
         try await withAuthenticatedOAuthRetry { credential in
             try await deleteFolderOperation(self.configuration, credential, id)
         }
-        await clearLocalCaches()
+        await clearCaches(ofFolders: staleFolderIDs)
         try await connect()
     }
 
@@ -1155,11 +1163,16 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                         uids
                     )
                 }
+                // Page by page, so a failure later on leaves the list and the caches as the server has them.
+                await removeCachedMessageSources(folderID: id, uids: uids)
+                await removeCachedHeaders(folderID: id, uids: uids)
+                await state.emit(.messagesRemoved(folderID: id, messageIDs: Self.messageIDs(folderID: id, uids: uids)))
             }
             guard let nextPageToken = page.nextPageToken else { break }
             pageToken = nextPageToken
         }
-        await clearLocalCaches()
+        await clearCaches(ofFolders: [id])
+        await state.emit(.folderRefreshed(folderID: id))
     }
 
     public func flushFolder(id: Folder.ID, sourceID: MailSourceID) async throws {
@@ -1439,6 +1452,18 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 )
                 await releaseMissingDraftUIDs(in: folder, firstPage: page, since: draftActivity)
             } else {
+                if await reconcileUIDValidity(page.uidValidity, folderID: folder.id) {
+                    // The page token and the rows already listed use the old numbering. The refresh that was just
+                    // announced lists the folder from the start, and a caller that needs every message must fail.
+                    guard allowsCacheFallback else {
+                        throw MailBackendError.backendSpecific(message: String(
+                            localized: "The folder was changed on the server, and Brev can't find the messages any more.",
+                            bundle: .module
+                        ))
+                    }
+                    logFinished(path: .server, headers: [], nextPageToken: nil)
+                    return (headers: [], nextPageToken: nil)
+                }
                 var headerChangeEvents: [MailEvent] = []
                 if let updateEvent = await cachedHeaderUpdateEvent(
                     headers,

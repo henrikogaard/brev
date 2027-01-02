@@ -165,11 +165,8 @@ struct CalendarEventDraftTests {
         #expect(rule?.frequency == .weekly)
         #expect(rule?.interval == 2)
         #expect(rule?.count == 6)
-        #expect(
-            Set(rule?.byDay ?? []) == Set([
-                ICSParser.Weekday.monday, .wednesday,
-            ])
-        )
+        // The event starts on a Friday, so that day is one of them too.
+        #expect(Set(rule?.byDay ?? []) == [.monday, .wednesday, .friday])
     }
 
     @Test("init(event:) maps an existing RRULE back into the form")
@@ -241,6 +238,75 @@ struct CalendarEventDraftTests {
         draft.setAllDay(true, timeZone: zone)
         draft.setAllDay(false, timeZone: zone)
         #expect(draft == original)
+    }
+
+    private static func date(_ day: Int, _ hour: Int) throws -> Date {
+        try #require(Calendar(identifier: .gregorian).date(from: DateComponents(
+            timeZone: .gmt, year: 2027, month: 2, day: day, hour: hour
+        )))
+    }
+
+    @Test("Moving the start keeps the length of the event", arguments: [false, true])
+    func movingStartKeepsLength(isAllDay: Bool) throws {
+        var draft = try CalendarEventDraft(start: Self.date(1, 0), duration: 2 * 86400)
+        draft.isAllDay = isAllDay
+        try draft.moveStart(to: Self.date(5, 0))
+        #expect(try draft.end == Self.date(7, 0))
+        try draft.moveStart(to: Self.date(2, 0))
+        #expect(try draft.end == Self.date(4, 0))
+    }
+
+    @Test("A weekly series includes the weekday it starts on, also after the start moves")
+    func weeklyIncludesStart() throws {
+        // February 1, 2027 is a Monday.
+        var draft = try CalendarEventDraft(start: Self.date(1, 9))
+        draft.timeZoneIdentifier = "GMT"
+        draft.repeatFrequency = .weekly
+        #expect(draft.recurrenceRule?.byDay == nil)
+        draft.repeatWeekdays = [.thursday]
+        #expect(draft.recurrenceRule?.byDay == [.monday, .thursday])
+        draft.repeatWeekdays = [.monday, .thursday]
+        try draft.moveStart(to: Self.date(2, 9))
+        #expect(draft.recurrenceRule?.byDay == [.thursday, .tuesday])
+    }
+
+    @Test("Moving a synced weekly series moves all its weekdays, and an untouched rule stays as it is")
+    func movingSeries() throws {
+        var event = Self.event(recurrenceRule: ICSParser.RecurrenceRule(
+            frequency: .weekly, interval: 1, count: nil, until: nil, byDay: [.wednesday, .sunday]
+        ))
+        event.start = try Self.date(1, 9)
+        event.timeZoneIdentifier = "GMT"
+        var draft = CalendarEventDraft(event: event)
+        #expect(Set(draft.recurrenceRule?.byDay ?? []) == [.wednesday, .sunday])
+        try draft.moveStart(to: Self.date(2, 9))
+        #expect(Set(draft.recurrenceRule?.byDay ?? []) == [.monday, .tuesday, .thursday])
+    }
+
+    @Test("The last day of a series is part of it when the event starts later than before")
+    func lastDayIsIncluded() throws {
+        var draft = try CalendarEventDraft(start: Self.date(1, 9))
+        draft.summary = "Standup"
+        draft.timeZoneIdentifier = "GMT"
+        draft.repeatFrequency = .daily
+        draft.repeatEnd = .onDate
+        try draft.moveStart(to: Self.date(1, 15))
+        #expect(draft.isValid)
+        draft.repeatUntil = try Self.date(5, 9)
+        #expect(try draft.recurrenceRule?.until == Self.date(5, 15))
+
+        // A synced series keeps the end it has, and its last day when the time changes.
+        for (until, moved) in try [(Self.date(5, 9), Self.date(5, 15)), (Self.date(5, 8), Self.date(5, 8))] {
+            var event = Self.event(recurrenceRule: ICSParser.RecurrenceRule(
+                frequency: .daily, interval: 1, count: nil, until: until, byDay: nil
+            ))
+            event.start = try Self.date(1, 9)
+            event.timeZoneIdentifier = "GMT"
+            var edited = CalendarEventDraft(event: event)
+            #expect(edited.recurrenceRule?.until == until)
+            try edited.moveStart(to: Self.date(1, 15))
+            #expect(edited.recurrenceRule?.until == moved)
+        }
     }
 
     @Test("isValid requires a title and a sane range")

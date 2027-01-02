@@ -358,6 +358,12 @@ actor IMAPSMTPBackendState {
         return folders
     }
 
+    /// A folder and everything inside it, as the server last listed them.
+    func folderAndSubfolderIDs(of id: Folder.ID) -> [Folder.ID] {
+        let prefix = folderDelimitersByID[id].map { id + $0 }
+        return [id] + folders.map(\.id).filter { prefix.map($0.hasPrefix) ?? false }
+    }
+
     func folder(id: Folder.ID) -> Folder? {
         folders.first { $0.id == id }
     }

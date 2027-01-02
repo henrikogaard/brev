@@ -350,7 +350,10 @@ public final class NewMailNotificationCoordinator {
         var sections = badgeSections.filter { visible.contains($0.key) }
         for backend in backends where sections[ObjectIdentifier(backend)] == nil {
             guard revision == badgeRevision, !Task.isCancelled else { return }
-            guard let folders = try? await backend.folders() else { continue }
+            // An account that is offline keeps counting with what is stored.
+            var folders = try? await backend.folders()
+            if folders == nil { folders = try? await backend.cachedFolders() }
+            guard let folders else { continue }
             let mailbox = await (try? backend.currentMailbox()) ?? Mailbox(
                 id: backend.account.id,
                 email: backend.account.emailAddress,

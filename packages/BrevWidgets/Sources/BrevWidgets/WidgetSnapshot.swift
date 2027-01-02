@@ -43,7 +43,11 @@ public struct WidgetPalette: Codable, Sendable, Hashable {
 /// sender and subject, never body text (ADR-0083).
 public struct WidgetMessagePreview: Codable, Sendable, Hashable, Identifiable {
     /// Stable identifier so SwiftUI lists diff cleanly across reloads.
-    public var id: String { "\(accountName ?? "")|\(subject)|\(receivedAt.timeIntervalSince1970)" }
+    /// The link names the message. Two messages can share a subject and a second.
+    public var id: String {
+        link?.absoluteString ?? "\(accountName ?? "")|\(subject)|\(receivedAt.timeIntervalSince1970)"
+    }
+
     public var senderName: String
     public var subject: String
     public var receivedAt: Date

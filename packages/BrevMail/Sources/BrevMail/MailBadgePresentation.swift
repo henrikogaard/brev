@@ -31,16 +31,8 @@ enum MailBadgePresentation {
         case .off:
             return 0
         case .allUnread:
-            if sourceSections.isEmpty {
-                return folders.reduce(into: 0) { count, folder in
-                    count += folder.unreadCount
-                }
-            }
-            return sourceSections.reduce(into: 0) { count, section in
-                count += section.folders.reduce(into: 0) { sectionCount, folder in
-                    sectionCount += folder.unreadCount
-                }
-            }
+            if sourceSections.isEmpty { return allUnread(in: folders) }
+            return sourceSections.reduce(into: 0) { $0 += allUnread(in: $1.folders) }
         case .inboxUnread:
             if sourceSections.isEmpty {
                 return folders.first { $0.role == .inbox }?.unreadCount ?? 0
@@ -57,6 +49,17 @@ enum MailBadgePresentation {
                 count += section.folders.first { $0.role == .inbox }?.unreadCount ?? 0
             }
         }
+    }
+
+    /// The unread messages of one account outside Spam and Trash, each counted once.
+    private static func allUnread(in folders: [Folder]) -> Int {
+        let counted = folders.filter { $0.role != .spam && $0.role != .trash }
+        guard counted.contains(where: { $0.role == .allMail }) else {
+            return counted.reduce(0) { $0 + $1.unreadCount }
+        }
+        // All Mail has every message that the other folders list, such as the labels in Gmail. Only what this device has
+        // synced may be counted in it, so a folder with more of them wins.
+        return counted.map(\.unreadCount).max() ?? 0
     }
 
     #if os(macOS)

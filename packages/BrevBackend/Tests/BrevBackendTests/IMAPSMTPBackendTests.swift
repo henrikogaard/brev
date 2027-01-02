@@ -1775,6 +1775,92 @@ struct IMAPSMTPBackendTests {
         ])
     }
 
+    @Test("changing one folder keeps the mail cached for the others", arguments: ["rename", "delete", "flush"])
+    func folderChangeKeepsOtherFoldersCached(change: String) async throws {
+        func header(_ id: String, in folder: String) -> MessageHeader {
+            MessageHeader(
+                id: id, threadID: id, folderID: folder, from: Correspondent(email: "sender@example.org"),
+                subject: "Cached", snippet: "", date: Date(timeIntervalSince1970: 1_700_000_000)
+            )
+        }
+        let cache = InMemoryIMAPMailboxHeaderCache(headersByFolderByAccount: [Self.account.id: [
+            "INBOX": [header("INBOX:1", in: "INBOX")],
+            "Projects": [header("Projects:1", in: "Projects")],
+            "Projects/Delta": [header("Projects/Delta:1", in: "Projects/Delta")],
+        ]])
+        let backend = IMAPSMTPBackend(
+            account: Self.account,
+            configuration: Self.configuration,
+            credential: Self.credential,
+            listFolders: { _, _ in ["INBOX", "Projects", "Projects/Delta"].map { path in
+                IMAPFolderListing(
+                    path: path, displayName: path, delimiter: "/", flags: [], role: path == "INBOX" ? .inbox : .custom
+                )
+            } },
+            renameFolder: { _, _, _, _ in },
+            deleteFolder: { _, _, _ in },
+            listMessages: { _, _, _, _, _ in
+                IMAPMessageListingPage(messages: [Self.messageListing(uid: 1, subject: "Cached")])
+            },
+            permanentlyDeleteMessages: { _, _, _, _ in },
+            headerCache: cache
+        )
+        try await backend.connect()
+        switch change {
+        case "rename": _ = try await backend.renameFolder(id: "Projects", name: "Plans")
+        case "delete": try await backend.deleteFolder(id: "Projects")
+        default: try await backend.flushFolder(id: "Projects")
+        }
+        #expect(await cache.headers(accountID: Self.account.id, folderID: "INBOX")?.map(\.id) == ["INBOX:1"])
+        #expect(await (cache.headers(accountID: Self.account.id, folderID: "Projects") ?? []).isEmpty)
+        // Renaming or deleting a folder takes its subfolders along. Emptying it does not.
+        let subfolder = await cache.headers(accountID: Self.account.id, folderID: "Projects/Delta")
+        #expect((subfolder == nil) == (change != "flush"))
+    }
+
+    @Test("a folder renumbered between two pages is listed from the start instead of mixing both")
+    func renumberedFolderEndsPaging() async throws {
+        let listingRecorder = MessageListingRecorder(page: IMAPMessageListingPage(
+            messages: [Self.messageListing(uid: 43, subject: "Old")], uidValidity: 100, nextPageToken: "before:43"
+        ))
+        let cache = InMemoryIMAPMailboxHeaderCache()
+        let backend = IMAPSMTPBackend(
+            account: Self.account,
+            configuration: Self.configuration,
+            credential: Self.credential,
+            listFolders: { _, _ in [
+                IMAPFolderListing(path: "INBOX", displayName: "Inbox", delimiter: "/", flags: [], role: .inbox),
+            ] },
+            listMessages: { configuration, credential, folderID, pageToken, limit in
+                try await listingRecorder.listMessages(
+                    configuration: configuration, credential: credential,
+                    folderID: folderID, pageToken: pageToken, limit: limit
+                )
+            },
+            headerCache: cache
+        )
+        try await backend.connect()
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let renumbered = IMAPMessageListingPage(
+            messages: [Self.messageListing(uid: 12, subject: "New")], uidValidity: 200, nextPageToken: "before:12"
+        )
+        _ = try await backend.messages(in: inbox, pageToken: nil)
+        await listingRecorder.setPage(renumbered)
+        let page = try await backend.messages(in: inbox, pageToken: "before:43")
+        #expect(page.headers.isEmpty && page.nextPageToken == nil)
+        #expect(await (cache.headers(accountID: Self.account.id, folderID: "INBOX") ?? []).isEmpty)
+
+        // A caller that needs every message is told instead.
+        let first = try await backend.enumerateMessages(in: inbox, pageToken: nil)
+        #expect(first.headers.map(\.id) == ["INBOX:12"])
+        await listingRecorder.setPage(IMAPMessageListingPage(
+            messages: [Self.messageListing(uid: 3, subject: "Newest")], uidValidity: 300
+        ))
+        await #expect(throws: MailBackendError.self) {
+            _ = try await backend.enumerateMessages(in: inbox, pageToken: first.nextPageToken)
+        }
+    }
+
     @Test("folder mutations preserve provider hierarchy delimiter")
     func folderMutationsPreserveProviderHierarchyDelimiter() async throws {
         let listingRecorder = FolderListingRecorder(sequence: [

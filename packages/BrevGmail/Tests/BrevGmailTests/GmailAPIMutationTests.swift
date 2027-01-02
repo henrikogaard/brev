@@ -210,6 +210,8 @@ struct GmailAPIMutationTests {
         let allMail = try #require(folders.first { $0.role == FolderRole.allMail })
         #expect(allMail.id == "ALL_MAIL")
         #expect(allMail.totalCount == 2)
+        // m1 has two labels, but it is one unread message.
+        #expect(allMail.unreadCount == 1)
         #expect(folders.first { $0.id == "INBOX" }?.unreadCount == 1)
         #expect(folders.first { $0.id == "INBOX" }?.totalCount == 2)
         #expect(folders.first { $0.id == "label-work" }?.unreadCount == 1)

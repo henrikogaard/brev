@@ -308,6 +308,25 @@ struct AIBackendStreamingAndToolsTests {
             for try await _ in responsesBackend.streamTurn(AIAgentTurnRequest(messages: [.user("Hi")], tools: [])) {}
         }
 
+        // The ChatGPT sign-in token is not in `apiKey`, and must not be repeated either.
+        let echoedToken = """
+        event: response.failed
+        data: {"type":"response.failed","response":{"error":{"message":"Bad header: Bearer chatgpt-session-token"}}}
+
+        """
+        let signedInBackend = OpenAIResponsesBackend(
+            apiKey: nil, tokenProvider: { "chatgpt-session-token" }, modelID: "gpt-5",
+            urlSession: Self.makeMockSession(body: echoedToken)
+        )
+        do {
+            for try await _ in signedInBackend.streamTurn(AIAgentTurnRequest(messages: [.user("Hi")], tools: [])) {}
+            Issue.record("Expected serverError for response.failed")
+        } catch AIBackendError.serverError(_, let message) {
+            #expect(message == "Bad header: Bearer [REDACTED]")
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+
         // 4. Anthropic: premature EOF before message_stop -> throws.
         let truncatedAnthropic = """
         event: content_block_delta

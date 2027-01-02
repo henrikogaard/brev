@@ -85,6 +85,10 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     ProviderLabelCatalogManaging, MessageLabelManaging, ServerSearchSyntaxProviding,
     SyncHealthReporting, @unchecked Sendable {
     private static let defaultPageSize = 50
+    private static let searchPageSize = 100
+    /// A server search stops asking for more once it has this many matches or has read this many pages.
+    private static let maxSearchResults = 200
+    private static let maxSearchPages = 10
     private static let maxFreshDeliveryWindow: TimeInterval = 15 * 60
     /// How long opening a draft waits for the server's version before it shows the copy on this device.
     private static let draftVersionCheckTimeout: Duration = .seconds(5)
@@ -609,46 +613,52 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     public func flushFolder(id: Folder.ID, sourceID: MailSourceID) async throws {
         try requireConnected()
         let scope = try await resolveScope(for: sourceID)
+        var deletedIDs: [String] = []
+        // Messages deleted before a failure are gone, so report them even when the rest fails.
+        defer {
+            if !deletedIDs.isEmpty { emit(.messagesRemoved(folderID: id, messageIDs: deletedIDs)) }
+            emit(.folderRefreshed(folderID: id))
+        }
         do {
-            var nextLink: String?
-            var deletedIDs: [String] = []
-            repeat {
-                let page = try await client.listMessages(
-                    folderID: id,
-                    scope: scope,
-                    pageSize: 100,
-                    nextLink: nextLink
-                )
-                for message in page.messages {
-                    try await client.deleteMessage(id: message.id, scope: scope)
-                    deletedIDs.append(message.id)
-                    await serverDraftIsGone(message.id, scope: scope) { $0.isUnsynced }
-                }
-                nextLink = page.nextLink
-            } while nextLink != nil
-
-            let cachedRemaining = try await store.boundedMessages(
+            let cached = try await store.boundedMessages(
                 accountID: account.id,
                 mailboxKey: scope.mailboxKey,
                 folderID: id,
                 since: nil,
                 limit: Int.max
             )
-            let allToRemove = Array(Set(deletedIDs + cachedRemaining.map(\.id)))
-            if !allToRemove.isEmpty {
+            // Graph pages by position. Deleting while paging would skip as many messages as were deleted, so the
+            // whole folder is listed first.
+            var listedIDs: [String] = []
+            var nextLink: String?
+            repeat {
+                try Task.checkCancellation()
+                let page = try await client.listMessages(folderID: id, scope: scope, pageSize: 100, nextLink: nextLink)
+                listedIDs += page.messages.map(\.id)
+                nextLink = page.nextLink
+            } while nextLink != nil
+
+            try await changeInBatches(
+                Self.withoutDuplicates(listedIDs), .delete, scope: scope,
+                recover: { _, error in
+                    if case .notFound = error { true } else { false }
+                },
+                record: { confirmed in
+                    let ids = confirmed.map(\.id)
+                    deletedIDs += ids
+                    await serverDraftsAreGone(ids, scope: scope)
+                    try await store.removeMessages(ids: ids, accountID: account.id, mailboxKey: scope.mailboxKey)
+                }
+            )
+            let staleIDs = Set(cached.map(\.id)).subtracting(deletedIDs)
+            if !staleIDs.isEmpty {
                 try await store.removeMessages(
-                    ids: allToRemove,
-                    accountID: account.id,
-                    mailboxKey: scope.mailboxKey
+                    ids: Array(staleIDs), accountID: account.id, mailboxKey: scope.mailboxKey
                 )
             }
             try await store.setMessageDeltaLink(nil, accountID: account.id, mailboxKey: scope.mailboxKey, folderID: id)
-            if !deletedIDs.isEmpty {
-                emit(.messagesRemoved(folderID: id, messageIDs: deletedIDs))
-            }
-            emit(.folderRefreshed(folderID: id))
         } catch {
-            throw Self.mapError(error)
+            throw Self.mutationError(error, completed: deletedIDs)
         }
     }
 
@@ -812,7 +822,8 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             let message = try await client.fetchMessage(id: messageID, scope: scope, includeBody: true)
             let attachments: [MicrosoftGraphAttachment]
             if message.hasAttachments == true || (message.body?.content.localizedCaseInsensitiveContains("cid:") == true) {
-                attachments = await (try? client.listAttachments(messageID: messageID, scope: scope)) ?? []
+                // A body stored without its files would forward without them, so a failed list fails the load.
+                attachments = try await client.listAttachments(messageID: messageID, scope: scope)
             } else {
                 attachments = []
             }
@@ -1112,10 +1123,14 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             try await changeInBatches(
                 Self.withoutDuplicates(messageIDs), .copy(destinationFolderID: folder.id), scope: scope
             ) { confirmed in
-                let headers = confirmed.compactMap { $0.message?.toMessageHeader(fallbackFolderID: folder.id) }
-                try await store.upsertMessages(headers, accountID: account.id, mailboxKey: scope.mailboxKey)
                 completedIDs += confirmed.map(\.id)
-                copiedIDs += headers.map(\.id)
+                let headers = confirmed.compactMap { $0.message?.toMessageHeader(fallbackFolderID: folder.id) }
+                // The copies exist on the server. Failing here would make a retry copy the messages again, and the
+                // next sync lists them anyway.
+                do {
+                    try await store.upsertMessages(headers, accountID: account.id, mailboxKey: scope.mailboxKey)
+                    copiedIDs += headers.map(\.id)
+                } catch {}
             }
         } catch {
             throw Self.mutationError(error, completed: completedIDs)
@@ -1927,8 +1942,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             )
         }
 
-        let kql = Self.buildGraphKQL(from: query)
-        guard !kql.isEmpty else {
+        guard let serverQuery = Self.serverQuery(for: query) else {
             return try await store.searchCachedMessages(
                 accountID: account.id,
                 mailboxKey: scope.mailboxKey,
@@ -1948,21 +1962,32 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
         do {
             try requireConnected()
-            let results = try await client.searchMessages(
-                query: kql,
-                folderID: query.folderID,
-                scope: scope,
-                pageSize: Self.defaultPageSize
-            )
             let fallbackFolder = query.folderID ?? "inbox"
-            let headers = results
-                .map { $0.toMessageHeader(fallbackFolderID: fallbackFolder) }
-                .sorted { lhs, rhs in
-                    if lhs.date != rhs.date { return lhs.date > rhs.date }
-                    return lhs.id < rhs.id
-                }
-            try? await store.upsertMessages(headers, accountID: account.id, mailboxKey: scope.mailboxKey)
-            return headers.filter { query.matchesMetadata($0) }
+            var matches: [MessageHeader] = []
+            var nextLink: String?
+            var pageCount = 0
+            // Graph cannot combine a text search with read and flag filters, so those are applied here. More pages
+            // are then needed to fill the list.
+            repeat {
+                try Task.checkCancellation()
+                let page = try await client.findMessages(
+                    serverQuery,
+                    folderID: query.folderID,
+                    scope: scope,
+                    pageSize: Self.searchPageSize,
+                    nextLink: nextLink
+                )
+                let headers = page.messages.map { $0.toMessageHeader(fallbackFolderID: fallbackFolder) }
+                try? await store.upsertMessages(headers, accountID: account.id, mailboxKey: scope.mailboxKey)
+                matches += headers.filter { query.matchesMetadata($0) }
+                nextLink = page.nextLink
+                pageCount += 1
+            } while nextLink != nil && matches.count < Self.maxSearchResults && pageCount < Self.maxSearchPages
+            var seen: Set<String> = []
+            return matches.filter { seen.insert($0.id).inserted }.sorted { lhs, rhs in
+                if lhs.date != rhs.date { return lhs.date > rhs.date }
+                return lhs.id < rhs.id
+            }
         } catch let error as MicrosoftGraphError where error == .networkFailure && query.execution == .cacheThenServer {
             return try await store.searchCachedMessages(
                 accountID: account.id,
@@ -2005,7 +2030,19 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         messageID: MessageHeader.ID,
         folderID: Folder.ID
     ) async -> MessageHeader? {
-        let scope = activeScope()
+        for scope in await knownScopes() {
+            if let header = await cachedMessageHeader(messageID: messageID, folderID: folderID, scope: scope) {
+                return header
+            }
+        }
+        return nil
+    }
+
+    private func cachedMessageHeader(
+        messageID: MessageHeader.ID,
+        folderID: Folder.ID,
+        scope: MicrosoftGraphMailboxScope
+    ) async -> MessageHeader? {
         guard let header = try? await store.message(
             accountID: account.id,
             mailboxKey: scope.mailboxKey,
@@ -2021,7 +2058,19 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         messageIDs: [MessageHeader.ID],
         folderID: Folder.ID
     ) async -> [MessageHeader.ID: MessageHeader] {
-        let scope = activeScope()
+        for scope in await knownScopes() {
+            let found = await cachedMessageHeaders(messageIDs: messageIDs, folderID: folderID, scope: scope)
+            // A folder belongs to one mailbox, so the first mailbox with a match has them all.
+            if !found.isEmpty { return found }
+        }
+        return [:]
+    }
+
+    private func cachedMessageHeaders(
+        messageIDs: [MessageHeader.ID],
+        folderID: Folder.ID,
+        scope: MicrosoftGraphMailboxScope
+    ) async -> [MessageHeader.ID: MessageHeader] {
         var found = await cachedHeaders(messageIDs, scope: scope)
         let missing = Set(messageIDs).subtracting(found.keys)
         found = found.filter { $0.value.folderID == folderID }
@@ -2495,7 +2544,8 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             .filter { $0.isHidden != true }
             .map { $0.toDomainFolder(knownFolderIDs: knownIDs).applyingWellKnownFolderIDs(wellKnownIDs) }
 
-        if isFullSnapshotReset {
+        // A list that stopped at the page limit must not remove the folders it did not reach.
+        if isFullSnapshotReset, delta.isComplete {
             try await store.replaceFolders(visibleUpserts, accountID: account.id, mailboxKey: scope.mailboxKey)
         } else {
             if !delta.removedIDs.isEmpty {
@@ -2517,7 +2567,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             try await store.upsertFolders(corrected, accountID: account.id, mailboxKey: scope.mailboxKey)
         }
 
-        if let nextDeltaLink = delta.deltaLink {
+        if let nextDeltaLink = delta.deltaLink ?? delta.nextLink {
             try await store.setFolderDeltaLink(nextDeltaLink, accountID: account.id, mailboxKey: scope.mailboxKey)
         }
     }
@@ -3534,6 +3584,15 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         return .me
     }
 
+    /// Every mailbox of the account with the active one first, for lookups that do not say which mailbox they mean.
+    private func knownScopes() async -> [MicrosoftGraphMailboxScope] {
+        let active = activeScope()
+        var shared = lock.withLock { cachedSharedMailboxes }
+        if shared.isEmpty { shared = await (try? store.sharedMailboxes(accountID: account.id)) ?? [] }
+        let scopes: [MicrosoftGraphMailboxScope] = [.me] + shared.map { .shared(email: $0.email) }
+        return [active] + scopes.filter { $0.mailboxKey != active.mailboxKey }
+    }
+
     private func resolveScope(for sourceID: MailSourceID) async throws -> MicrosoftGraphMailboxScope {
         guard sourceID.accountID == account.id else {
             throw MailBackendError.notFound(id: sourceID.accountID)
@@ -3619,6 +3678,19 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             lastSyncError = error.localizedDescription
             lastSyncRequiresReauthentication = reauth
         }
+    }
+
+    /// What to ask Graph for `query`, or `nil` when the query has nothing that Graph can look for.
+    static func serverQuery(for query: SearchQuery) -> MicrosoftGraphMessageQuery? {
+        let kql = buildGraphKQL(from: query)
+        guard kql.isEmpty else { return .search(kql) }
+        var conditions: [String] = []
+        if let isUnread = query.isUnread { conditions.append("isRead eq \(isUnread ? "false" : "true")") }
+        if let isFlagged = query.isFlagged {
+            conditions.append("flag/flagStatus \(isFlagged ? "eq" : "ne") 'flagged'")
+        }
+        guard !conditions.isEmpty || query.execution == .serverOnly else { return nil }
+        return .filter(conditions)
     }
 
     /// Translates a `SearchQuery` into a Microsoft Graph KQL `$search` string.

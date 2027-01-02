@@ -625,6 +625,7 @@ public struct ThreadConversationView: View {
                 cachedBodyRevision = 0
                 revealedMegaThreadExtraCount = 0
                 unfoldAllMegaThreadCards = false
+                showUnreadOnly = false
                 renderPool.clearConversationCaches()
             }
             .onDisappear {
@@ -729,6 +730,7 @@ public struct ThreadConversationView: View {
                     dateTextOverride: dateTextProvider?(header),
                     initialRenderedBody: preloadedBodies[header.id],
                     renderPool: renderPool,
+                    bodyKey: cardID(for: header).bodyKey,
                     webViewStoreRecycler: activeWebViewStoreRecycler,
                     inviteReconciler: inviteReconciler,
                     note: expandedMessageIDs.contains(header.id) ? note(on: header) : nil,
@@ -1113,12 +1115,19 @@ public struct ThreadConversationView: View {
 
     private func printThread() {
         Task { @MainActor in
-            let messages = await printableThreadMessages()
-            #if os(macOS)
-            MessagePrintExportRenderer.presentPrintPanel(messages: messages)
-            #elseif os(iOS)
-            MailPrintController.presentPrint(messages: messages, jobName: threadJobName)
-            #endif
+            do {
+                let messages = try await printableThreadMessages()
+                #if os(macOS)
+                MessagePrintExportRenderer.presentPrintPanel(messages: messages)
+                #elseif os(iOS)
+                MailPrintController.presentPrint(messages: messages, jobName: threadJobName)
+                #endif
+            } catch {
+                fileFailure = ReaderFileFailure(
+                    title: String(localized: "Couldn't print the conversation", bundle: .module),
+                    reason: error.localizedDescription
+                )
+            }
         }
     }
 
@@ -1131,7 +1140,7 @@ public struct ThreadConversationView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { @MainActor in
             do {
-                let messages = await printableThreadMessages()
+                let messages = try await printableThreadMessages()
                 try MessagePrintExportRenderer.exportPDF(messages: messages, to: url)
             } catch {
                 fileFailure = ReaderFileFailure(
@@ -1143,7 +1152,7 @@ public struct ThreadConversationView: View {
         #elseif os(iOS)
         Task { @MainActor in
             do {
-                let messages = await printableThreadMessages()
+                let messages = try await printableThreadMessages()
                 let url = try MailPrintController.exportPDF(messages: messages, fileName: pdfBaseName)
                 exportShareURL = url
             } catch {
@@ -1174,20 +1183,23 @@ public struct ThreadConversationView: View {
         "\(pdfBaseName).pdf"
     }
 
-    private func printableThreadMessages() async -> [(header: MessageHeader, body: MessageBody?)] {
-        await MailConcurrentWork.map(threadHeaders) { header in
-            let body: MessageBody?
+    /// Reads every message. One that can't be read stops the print-out, which would otherwise miss its text silently.
+    private func printableThreadMessages() async throws -> [(header: MessageHeader, body: MessageBody?)] {
+        let bodies = await MailConcurrentWork.map(threadHeaders) { header in
+            let body: Result<MessageBody, any Error>
             do {
                 if let sourceID {
-                    body = try await backend.body(for: header.id, sourceID: sourceID)
+                    body = try await .success(backend.body(for: header.id, sourceID: sourceID))
                 } else {
-                    body = try await backend.body(for: header.id)
+                    body = try await .success(backend.body(for: header.id))
                 }
             } catch {
-                body = nil
+                body = .failure(error)
             }
-            return (header: header, body: body)
+            return body
         }
+        try Task.checkCancellation()
+        return try zip(threadHeaders, bodies).map { try (header: $0, body: $1.get()) }
     }
 
     private func summarizeThread(with aiBackend: any AIBackend) async {
@@ -1588,6 +1600,9 @@ public struct ThreadConversationView: View {
     struct CardID: Hashable {
         let messageID: MessageHeader.ID
         let draftRevision: Int?
+
+        /// Keeps a draft's earlier text and height from being used again.
+        var bodyKey: String { draftRevision.map { "\(messageID)#\($0)" } ?? messageID }
     }
 
     func cardID(for header: MessageHeader) -> CardID {

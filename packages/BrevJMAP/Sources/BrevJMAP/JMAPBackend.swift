@@ -32,6 +32,8 @@ public final class JMAPBackend: MailBackend,
     ScheduledSendManaging,
     @unchecked Sendable {
     private static let pageSize = 50
+    /// The newest matches a search on the server returns. A common word can match a whole mailbox.
+    private static let maxSearchResults = 1000
     private static let maxEventSourceBackoffSeconds: TimeInterval = 60
 
     /// Account metadata bound to this backend instance.
@@ -68,6 +70,8 @@ public final class JMAPBackend: MailBackend,
     private var currentStaging = JMAPDraftStaging()
     private var subscribers: [UUID: AsyncStream<MailEvent>.Continuation] = [:]
     private var eventSourceTask: Task<Void, Never>?
+    /// Belongs to `eventSourceTask`, so a task that ends late does not clear the one that replaced it.
+    private var eventSourceID = UUID()
     private var lastSuccessfulSyncAt: Date?
     private var lastSyncError: String?
     private var lastSyncRequiresReauth = false
@@ -678,12 +682,28 @@ public final class JMAPBackend: MailBackend,
                 throw MailBackendError.notConnected
             }
         }
-        let normalizedToken: String? = if let pageToken, pageToken.hasPrefix("cached:") {
-            String(pageToken.dropFirst("cached:".count))
-        } else {
-            pageToken
+        if let pageToken, pageToken.hasPrefix("cached:"), let offset = Int(pageToken.dropFirst("cached:".count)) {
+            return try await continueOnline(in: folder, afterCached: max(0, offset))
         }
-        return try await fetchMessagesPage(in: folder, pageToken: normalizedToken)
+        return try await fetchMessagesPage(in: folder, pageToken: pageToken)
+    }
+
+    /// Goes on from cached pages with pages from the server. Its list can have other messages and another order than the
+    /// cache, so it is read from the start, without the messages that the cached pages had.
+    private func continueOnline(in folder: Folder, afterCached offset: Int) async throws
+        -> (headers: [MessageHeader], nextPageToken: String?) {
+        let listed = try await store?.headers(accountID: account.id, folderID: folder.id, limit: offset, offset: 0) ?? []
+        var seen = Set(listed.map(\.id))
+        var headers: [MessageHeader] = []
+        var token: String?
+        var read = 0
+        repeat {
+            let page = try await fetchMessagesPage(in: folder, pageToken: token)
+            headers += page.headers.filter { seen.insert($0.id).inserted }
+            read += page.headers.count
+            token = page.headers.isEmpty ? nil : page.nextPageToken
+        } while token != nil && read <= offset
+        return (headers, token)
     }
 
     /// Enumerates a page of headers in `folder` without altering active live-watch state.
@@ -1874,14 +1894,14 @@ public final class JMAPBackend: MailBackend,
             var position = 0
             var seenIDs: Set<String> = []
             var headers: [MessageHeader] = []
-            while true {
+            while headers.count < Self.maxSearchResults {
                 try Task.checkCancellation()
                 let (queryResponse, getResponse) = try await client.queryAndGetEmails(
                     session: session,
                     accountId: accountId,
                     filter: filter,
                     position: position,
-                    limit: pageLimit
+                    limit: min(pageLimit, Self.maxSearchResults - headers.count)
                 )
                 guard !queryResponse.ids.isEmpty else { break }
                 let byID = Dictionary(uniqueKeysWithValues: getResponse.list.map { ($0.id, $0) })
@@ -1889,9 +1909,7 @@ public final class JMAPBackend: MailBackend,
                 for id in queryResponse.ids where seenIDs.insert(id).inserted {
                     addedOnPage += 1
                     guard let email = byID[id] else { continue }
-                    let folderID = query.folderID
-                        ?? email.mailboxIds.first(where: { $0.value })?.key
-                        ?? fallbackFolderID
+                    let folderID = query.folderID ?? shownFolderID(among: email.mailboxIds) ?? fallbackFolderID
                     headers.append(email.toMessageHeader(folderID: folderID))
                 }
                 let nextPosition = queryResponse.position + queryResponse.ids.count
@@ -1907,6 +1925,20 @@ public final class JMAPBackend: MailBackend,
             recordSyncFailure(error)
             throw error.asMailBackendError()
         }
+    }
+
+    /// The mailbox a message is shown in when it is in several: Inbox first, then the user's own, always the same one.
+    private func shownFolderID(among mailboxIDs: [String: Bool]) -> String? {
+        let roles = lock.withLock { mailboxesByID.mapValues(\.folderRole) }
+        func rank(_ id: String) -> Int {
+            switch roles[id] {
+            case .inbox: 0
+            case .custom: 1
+            case .allMail, .starred, nil: 3
+            default: 2
+            }
+        }
+        return mailboxIDs.filter(\.value).keys.min { (rank($0), $0) < (rank($1), $1) }
     }
 
     /// Builds an RFC 8621 §4.4.1 `FilterCondition` / `FilterOperator` JSON dictionary from `SearchQuery`.
@@ -2327,13 +2359,15 @@ public final class JMAPBackend: MailBackend,
     ) async throws -> (headers: [MessageHeader], nextPageToken: String?) {
         let (session, accountId) = try await requireConnectedSession()
         let position = pageToken.flatMap(Int.init) ?? 0
+        // The server refuses to return more messages than this in one answer.
+        let pageSize = max(1, min(Self.pageSize, session.maxObjectsInGet ?? Self.pageSize))
         do {
             let (query, get) = try await client.queryAndGetEmails(
                 session: session,
                 accountId: accountId,
                 filter: ["inMailbox": .string(folder.id)],
                 position: position,
-                limit: Self.pageSize
+                limit: pageSize
             )
             let byID = Dictionary(uniqueKeysWithValues: get.list.map { ($0.id, $0) })
             let headers = query.ids.compactMap { id -> MessageHeader? in
@@ -2344,7 +2378,7 @@ public final class JMAPBackend: MailBackend,
             if let total = query.total {
                 nextToken = nextOffset < total ? String(nextOffset) : nil
             } else {
-                nextToken = query.ids.count >= Self.pageSize ? String(nextOffset) : nil
+                nextToken = query.ids.count >= pageSize ? String(nextOffset) : nil
             }
             let blobIDsByMessageID = Dictionary(
                 uniqueKeysWithValues: get.list.compactMap { email -> (String, String)? in
@@ -2736,20 +2770,23 @@ public final class JMAPBackend: MailBackend,
     }
 
     private func startEventSourceIfNeeded() {
-        let shouldStart: Bool = lock.withLock {
+        lock.withLock {
             guard isConnected,
                   !subscribers.isEmpty,
                   eventSourceTask == nil,
                   let eventURL = session?.eventSourceUrl,
                   !eventURL.isEmpty
             else {
-                return false
+                return
             }
-            return true
+            let id = UUID()
+            eventSourceID = id
+            eventSourceTask = eventSourceTask(id: id)
         }
-        guard shouldStart else { return }
+    }
 
-        let task = Task { [weak self] in
+    private func eventSourceTask(id: UUID) -> Task<Void, Never> {
+        Task { [weak self] in
             var consecutiveInterruptions = 0
             var needsReconnectCatchUp = false
             while !Task.isCancelled {
@@ -2810,15 +2847,9 @@ public final class JMAPBackend: MailBackend,
                     try? await Task.sleep(nanoseconds: delay)
                 }
             }
-            self?.lock.withLock {
-                self?.eventSourceTask = nil
-            }
-        }
-        lock.withLock {
-            if eventSourceTask == nil {
-                eventSourceTask = task
-            } else {
-                task.cancel()
+            guard let self else { return }
+            lock.withLock {
+                if eventSourceID == id { eventSourceTask = nil }
             }
         }
     }

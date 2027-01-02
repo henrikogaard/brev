@@ -196,9 +196,7 @@ public final class WidgetSnapshotPublisher {
             .map { pair in
                 WidgetMessagePreview(
                     senderName: pair.header.from.displayName,
-                    subject: pair.header.subject.isEmpty
-                        ? String(localized: "noSubject.plain", bundle: .module)
-                        : pair.header.subject,
+                    subject: Self.subject(of: pair.header),
                     receivedAt: pair.header.date,
                     accountName: multiAccount ? pair.section.title : nil,
                     accountColor: AccountMarks.color(of: pair.section.id, in: orderedSourceIDs),
@@ -210,6 +208,13 @@ public final class WidgetSnapshotPublisher {
                     )
                 )
             }
+    }
+
+    /// Widgets show on the lock screen and in a file outside the mail store, so they never have a sign-in code.
+    private static func subject(of header: MessageHeader) -> String {
+        if header.subject.isEmpty { return String(localized: "noSubject.plain", bundle: .module) }
+        let hasCode = MailboxToolRuntime.redactSignInCodes(header.subject) != header.subject
+        return hasCode ? String(localized: "Sign-in code", bundle: .module) : header.subject
     }
 
     private static func palette() -> WidgetPalette {

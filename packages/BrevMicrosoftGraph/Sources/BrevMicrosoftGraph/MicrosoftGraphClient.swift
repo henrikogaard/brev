@@ -507,13 +507,14 @@ public protocol MicrosoftGraphClientProtocol: Sendable {
         scope: MicrosoftGraphMailboxScope
     ) async throws
 
-    /// Runs a server-side `$search` query with `ConsistencyLevel: eventual`.
-    func searchMessages(
-        query: String,
+    /// Returns one page of the messages that match `query`, or the page behind a validated `@odata.nextLink`.
+    func findMessages(
+        _ query: MicrosoftGraphMessageQuery,
         folderID: String?,
         scope: MicrosoftGraphMailboxScope,
-        pageSize: Int
-    ) async throws -> [MicrosoftGraphMessage]
+        pageSize: Int,
+        nextLink: String?
+    ) async throws -> (messages: [MicrosoftGraphMessage], nextLink: String?)
 
     /// Lists Exchange master categories (`GET /outlook/masterCategories`).
     func listCategories(scope: MicrosoftGraphMailboxScope) async throws -> [MicrosoftGraphOutlookCategory]
@@ -744,7 +745,8 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
         return MicrosoftGraphFolderDeltaResult(
             upserted: upserted,
             removedIDs: removedIDs,
-            deltaLink: finalDeltaLink
+            deltaLink: finalDeltaLink,
+            nextLink: nextURL?.absoluteString
         )
     }
 
@@ -1144,37 +1146,38 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
 
     // MARK: Search
 
-    /// Runs a Microsoft Graph `$search` query with `ConsistencyLevel: eventual`.
-    public func searchMessages(
-        query: String,
+    /// Returns one page of the messages that match `query`, newest first for a filter and in Graph's own order for
+    /// a text search, or the page behind a validated `@odata.nextLink`.
+    public func findMessages(
+        _ query: MicrosoftGraphMessageQuery,
         folderID: String? = nil,
         scope: MicrosoftGraphMailboxScope = .me,
-        pageSize: Int = 50
-    ) async throws -> [MicrosoftGraphMessage] {
-        let prefix = try scopePathPrefix(for: scope)
-        let path = if let folderID, !folderID.isEmpty {
-            "\(prefix)/mailFolders/\(MicrosoftGraphURLValidator.percentEncodePathSegment(folderID))/messages"
+        pageSize: Int = 50,
+        nextLink: String? = nil
+    ) async throws -> (messages: [MicrosoftGraphMessage], nextLink: String?) {
+        let url: URL
+        if let nextLink, !nextLink.isEmpty {
+            url = try MicrosoftGraphURLValidator.validateGraphEndpointURL(nextLink, expectedOriginURL: baseURL)
         } else {
-            "\(prefix)/messages"
-        }
-        let escaped = query
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let clampedSize = max(1, min(pageSize, 100))
-        let url = try endpointURL(
-            path: path,
-            queryItems: [
-                URLQueryItem(name: "$search", value: "\"\(escaped)\""),
+            let prefix = try scopePathPrefix(for: scope)
+            let path = if let folderID, !folderID.isEmpty {
+                "\(prefix)/mailFolders/\(MicrosoftGraphURLValidator.percentEncodePathSegment(folderID))/messages"
+            } else {
+                "\(prefix)/messages"
+            }
+            url = try endpointURL(path: path, queryItems: query.queryItems + [
                 URLQueryItem(name: "$select", value: Self.messageHeaderSelectFields),
-                URLQueryItem(name: "$top", value: "\(clampedSize)")
-            ]
-        )
+                URLQueryItem(name: "$top", value: "\(max(1, min(pageSize, 100)))")
+            ])
+        }
         let page: MicrosoftGraphPagedResponse<MicrosoftGraphMessage> = try await sendJSON(
             url: url,
             method: "GET",
             extraHeaders: ["ConsistencyLevel": "eventual"]
         )
-        return page.value
+        guard let rawNext = page.nextLink, !rawNext.isEmpty else { return (page.value, nil) }
+        _ = try MicrosoftGraphURLValidator.validateGraphEndpointURL(rawNext, expectedOriginURL: baseURL)
+        return (page.value, rawNext)
     }
 
     // MARK: Exchange categories

@@ -190,7 +190,7 @@ final class ComposeHTMLPublicationController<Value> {
     func flush() {
         publicationTask?.cancel()
         publicationTask = nil
-        guard let pending = state.flush() else { return }
+        guard let pending = state.flush(), isCurrent() else { return }
         publishIfChanged(timedSerialize(pending()))
     }
 

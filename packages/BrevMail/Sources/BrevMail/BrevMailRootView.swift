@@ -3647,7 +3647,10 @@ public struct BrevMailRootView: View {
                     }
                     movedCount += ids.count
                 } catch {
-                    providerFailureCount += ids.count
+                    let moved = (error as? PartialMutationError)?.completedMessageIDs.count ?? 0
+                    movedCount += moved
+                    missingUndoCount += moved
+                    providerFailureCount += ids.count - moved
                     if firstProviderError == nil {
                         firstProviderError = error.localizedDescription
                     }
@@ -7037,10 +7040,14 @@ public struct BrevMailRootView: View {
         await performFolderMutation(sourceFolderID: folder.id) {
             let unreadMessageIDs = try await unreadMessageIDs(in: folder, sourceID: sourceID)
             guard !unreadMessageIDs.isEmpty else { return }
-            for messageID in unreadMessageIDs {
-                navigation.updateHeader(id: messageID) { $0.isRead = true }
+            navigation.updateHeaders(ids: Set(unreadMessageIDs)) { $0.isRead = true }
+            do {
+                try await setRead(true, for: unreadMessageIDs, sourceID: sourceID)
+            } catch {
+                let completed = (error as? PartialMutationError)?.completedMessageIDs ?? []
+                navigation.updateHeaders(ids: Set(unreadMessageIDs).subtracting(completed)) { $0.isRead = false }
+                throw error
             }
-            try await setRead(true, for: unreadMessageIDs, sourceID: sourceID)
             if navigation.selectedFolderID == folder.id,
                navigation.selectedSourceID == sourceID {
                 navigation.requestReload()
@@ -11077,11 +11084,30 @@ public struct BrevMailRootView: View {
         in folder: Folder,
         sourceID: MailSourceID?
     ) async throws -> [String] {
+        do {
+            // Reading the folder must not move live updates away from the one on screen.
+            let owner = sourceID.map { backend(for: $0) } ?? selectedBackend
+            return try await unreadMessageIDs { pageToken in
+                if let sourceID {
+                    return try await owner.enumerateMessages(in: folder, sourceID: sourceID, pageToken: pageToken)
+                }
+                return try await owner.enumerateMessages(in: folder, pageToken: pageToken)
+            }
+        } catch {
+            try Task.checkCancellation()
+            // Without a connection, the stored messages can still be marked. The change is sent later.
+            return try await unreadMessageIDs { try await messages(in: folder, sourceID: sourceID, pageToken: $0) }
+        }
+    }
+
+    private func unreadMessageIDs(
+        page: (String?) async throws -> (headers: [MessageHeader], nextPageToken: String?)
+    ) async throws -> [String] {
         var pageToken: String?
         var unreadIDs: [String] = []
 
         repeat {
-            let page = try await messages(in: folder, sourceID: sourceID, pageToken: pageToken)
+            let page = try await page(pageToken)
             unreadIDs.append(contentsOf: page.headers.filter { !$0.isRead }.map(\.id))
             pageToken = page.nextPageToken
         } while pageToken != nil

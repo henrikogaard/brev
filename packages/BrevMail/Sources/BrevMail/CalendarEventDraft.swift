@@ -249,17 +249,71 @@ public struct CalendarEventDraft: Sendable, Hashable {
     /// Move a timed proposal without losing the duration or any message prefill.
     mutating func applySuggestedStart(_ date: Date) {
         guard !isEditing, !isAllDay else { return }
-        let duration = end.timeIntervalSince(start)
-        start = date
-        end = date.addingTimeInterval(duration > 0 ? duration : 3600)
+        moveStart(to: date)
+        if end <= start { end = start.addingTimeInterval(3600) }
         if repeatEnd == .never { repeatUntil = date }
+    }
+
+    /// Moves the whole event, so it keeps its length, and its weekdays with it.
+    mutating func moveStart(to date: Date) {
+        let length = max(0, end.timeIntervalSince(start))
+        let old = startWeekday
+        start = date
+        end = date.addingTimeInterval(length)
+        let all = ICSParser.Weekday.allCases
+        guard let from = all.firstIndex(of: old), let to = all.firstIndex(of: startWeekday), from != to else { return }
+        if isEditing {
+            // All Events moves each date of the series by as much.
+            repeatWeekdays = Set(repeatWeekdays.compactMap(all.firstIndex(of:)).map { all[($0 + to - from + 7) % 7] })
+        } else if repeatWeekdays.remove(old) != nil {
+            repeatWeekdays.insert(all[to])
+        }
+    }
+
+    /// The calendar that decides which day and weekday a date of the event is.
+    private var eventCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = isAllDay ? .gmt : TimeZone(identifier: timeZoneIdentifier) ?? .current
+        return calendar
+    }
+
+    private func weekday(of date: Date) -> ICSParser.Weekday {
+        ICSParser.Weekday.allCases[(eventCalendar.component(.weekday, from: date) + 5) % 7]
+    }
+
+    private var startWeekday: ICSParser.Weekday { weekday(of: start) }
+
+    /// The weekdays of a weekly series. The day it starts on is always one of them, unless another app left it out.
+    var weeklyDays: Set<ICSParser.Weekday> {
+        if let original = originalEvent, let days = original.recurrenceRule?.byDay, Set(days) == repeatWeekdays,
+           let first = original.start, weekday(of: first) == startWeekday { return repeatWeekdays }
+        return repeatWeekdays.union([startWeekday])
+    }
+
+    /// The time the event starts at, on the day of `date`.
+    private func startTime(_ start: Date, on date: Date) -> Date {
+        let time = eventCalendar.dateComponents([.hour, .minute, .second], from: start)
+        return eventCalendar.date(
+            bySettingHour: time.hour ?? 0, minute: time.minute ?? 0, second: time.second ?? 0, of: date
+        ) ?? date
+    }
+
+    /// The end of the series. The chosen day is part of it, whatever time the event starts at.
+    private var lastStart: Date {
+        guard !isAllDay else { return repeatUntil }
+        let slot = startTime(start, on: repeatUntil)
+        guard let original = originalEvent, original.recurrenceRule?.until == repeatUntil, let first = original.start
+        else { return slot }
+        // An unchanged end keeps or leaves out its last day as before.
+        return repeatUntil >= startTime(first, on: repeatUntil)
+            ? max(repeatUntil, slot) : min(repeatUntil, slot.addingTimeInterval(-1))
     }
 
     /// Whether the required fields hold: a title and a sane range.
     public var isValid: Bool {
         !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && end >= start
-            && (repeatEnd != .onDate || repeatUntil >= start)
+            && (repeatEnd != .onDate || lastStart >= start)
             && (repeatEnd != .afterCount || repeatCount > 0)
     }
 
@@ -281,14 +335,13 @@ public struct CalendarEventDraft: Sendable, Hashable {
         }
         var byDay: [ICSParser.Weekday]?
         if repeatFrequency == .weekly {
-            let days = repeatWeekdays.sorted { $0.rawValue < $1.rawValue }
-            byDay = days.isEmpty ? nil : days
+            byDay = repeatWeekdays.isEmpty ? nil : weeklyDays.sorted { $0.rawValue < $1.rawValue }
         }
         var count: Int?
         var until: Date?
         switch repeatEnd {
         case .never: break
-        case .onDate: until = repeatUntil
+        case .onDate: until = lastStart
         case .afterCount: count = repeatCount
         }
         return ICSParser.RecurrenceRule(

@@ -595,6 +595,28 @@ struct PIMOccurrenceProjectionTests {
         )
     }
 
+    @Test("an event that lasts longer than the time between its repeats shows every one still going on")
+    func overlappingRepeats() {
+        let event = Self.master(
+            rrule: "FREQ=DAILY",
+            startBasis: .utc,
+            start: Self.utc("2026-01-01 09:00"),
+            end: Self.utc("2026-01-05 08:00")
+        )
+        let projection = PIMOccurrenceProjector.project(
+            [event],
+            in: Self.interval("2026-10-16 10:00", "2026-10-16 11:00")
+        )
+        #expect(
+            Self.projectedStarts(projection) == [
+                Self.utc("2026-10-13 09:00"),
+                Self.utc("2026-10-14 09:00"),
+                Self.utc("2026-10-15 09:00"),
+                Self.utc("2026-10-16 09:00"),
+            ]
+        )
+    }
+
     // MARK: - Exceptions and cancelled markers
 
     @Test("a DAV exception record flags the series and renders raw rows")

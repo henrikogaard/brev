@@ -234,7 +234,7 @@ public actor PIMTaskWriteService {
             if source.provider == .google {
                 Self.normalizeGoogleDueForWrite(&optimistic, localTimeZone: localTimeZone())
             }
-            try await store(optimistic, in: collection)
+            // Queued first, so the list never shows a task that nothing will send.
             try await enqueueCreate(
                 PIMOfflineWriteOperation(
                     id: operationID,
@@ -246,6 +246,7 @@ public actor PIMTaskWriteService {
                 ),
                 after: error, source: source, queue: offlineQueue
             )
+            try await store(optimistic, in: collection)
             return optimistic
         }
     }
@@ -469,10 +470,11 @@ public actor PIMTaskWriteService {
             Self.normalizeGoogleDueForWrite(&optimistic, localTimeZone: localTimeZone())
         }
         optimistic.syncedAt = now()
+        let before = try await taskStore.tasks(for: source.id, collectionID: collection.id)
         let (record, queued) = try await storeOptimistic(
             optimistic, stored: stored, in: collection, source: source, superseding: supersedingID
         )
-        try await queue.enqueue(
+        try await enqueue(
             PIMOfflineWriteOperation(
                 sourceID: source.id,
                 payload: .updateTask(task: queued, collection: collection),
@@ -480,9 +482,26 @@ public actor PIMTaskWriteService {
                 itemTitle: record.title ?? "",
                 createdAt: now(),
                 preservedUnchangedTaskFields: preservedUnchangedTaskFields
-            )
+            ),
+            in: queue, orRestore: before, in: collection
         )
         return record
+    }
+
+    /// Queues a change that the list already shows. When that fails, nothing would ever send it, so the list
+    /// goes back to `before`.
+    private func enqueue(
+        _ operation: PIMOfflineWriteOperation,
+        in queue: PIMOfflineWriteQueue,
+        orRestore before: [PIMTask],
+        in collection: PIMCollection
+    ) async throws {
+        do {
+            try await queue.enqueue(operation)
+        } catch {
+            try? await taskStore.saveTasks(before, for: operation.sourceID, collectionID: collection.id)
+            throw error
+        }
     }
 
     private func performUpdate(
@@ -691,10 +710,11 @@ public actor PIMTaskWriteService {
             Self.normalizeGoogleDueForWrite(&optimistic, localTimeZone: localTimeZone())
         }
         optimistic.syncedAt = now()
+        let before = try await taskStore.tasks(for: source.id, collectionID: collection.id)
         let (record, queued) = try await storeOptimistic(
             optimistic, stored: stored, in: collection, source: source, superseding: supersedingID
         )
-        try await queue.enqueue(
+        try await enqueue(
             PIMOfflineWriteOperation(
                 sourceID: source.id,
                 payload: .moveTask(
@@ -706,7 +726,8 @@ public actor PIMTaskWriteService {
                 localItemID: record.id,
                 itemTitle: record.title ?? "",
                 createdAt: now()
-            )
+            ),
+            in: queue, orRestore: before, in: collection
         )
         return record
     }
@@ -896,12 +917,6 @@ public actor PIMTaskWriteService {
             syncedAt: now()
         )
         optimistic.dueIsDateOnly = queuedTask.dueIsDateOnly
-        try await store(optimistic, in: target)
-        try await removeFromCache(
-            ids: originIDs,
-            sourceID: source.id,
-            collectionID: collection.id
-        )
         try await enqueueCreate(
             PIMOfflineWriteOperation(
                 id: operationID,
@@ -918,6 +933,12 @@ public actor PIMTaskWriteService {
                 preservedUnchangedTaskFields: preservedUnchangedTaskFields
             ),
             after: error, source: source, queue: queue
+        )
+        try await store(optimistic, in: target)
+        try await removeFromCache(
+            ids: originIDs,
+            sourceID: source.id,
+            collectionID: collection.id
         )
         return optimistic
     }
@@ -1010,11 +1031,6 @@ public actor PIMTaskWriteService {
         }
         if let offlineQueue,
            PIMOfflineWriteOperation.isOfflinePendingKey(target.providerItemKey) {
-            try await removeFromCache(
-                ids: [task.id, stored?.id, target.id].compactMap { $0 },
-                sourceID: source.id,
-                collectionID: collection.id
-            )
             try await offlineQueue.enqueue(
                 PIMOfflineWriteOperation(
                     sourceID: source.id,
@@ -1023,6 +1039,11 @@ public actor PIMTaskWriteService {
                     itemTitle: target.title ?? "",
                     createdAt: now()
                 )
+            )
+            try await removeFromCache(
+                ids: [task.id, stored?.id, target.id].compactMap { $0 },
+                sourceID: source.id,
+                collectionID: collection.id
             )
             return
         }
@@ -1043,6 +1064,7 @@ public actor PIMTaskWriteService {
             guard let offlineQueue,
                   PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
             else { throw error }
+            let before = try await taskStore.tasks(for: source.id, collectionID: collection.id)
             if let recurrenceID {
                 // Without the stored object there is no telling what this delete would leave.
                 guard let document = stored?.rawPayload else { throw error }
@@ -1057,14 +1079,15 @@ public actor PIMTaskWriteService {
                     collectionID: collection.id
                 )
             }
-            try await offlineQueue.enqueue(
+            try await enqueue(
                 PIMOfflineWriteOperation(
                     sourceID: source.id,
                     payload: .deleteTask(task: target, collection: collection),
                     localItemID: target.id,
                     itemTitle: target.title ?? "",
                     createdAt: now()
-                )
+                ),
+                in: offlineQueue, orRestore: before, in: collection
             )
         }
     }

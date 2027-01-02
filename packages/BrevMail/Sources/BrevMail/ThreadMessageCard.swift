@@ -155,6 +155,8 @@ struct ThreadMessageCard: View {
     /// Shared per-conversation pool: bounds how many WebKit renderers a fully
     /// expanded thread keeps warm and how many body/CID fetches run at once.
     private let renderPool: ThreadConversationRenderPool
+    /// What the pool keeps the body and height under. A draft gets a new one whenever its text may have changed.
+    private let bodyKey: String
     private let webViewStoreRecycler: ThreadWebViewStoreRecycler?
 
     @BrevPreference(MailboxViewPreferenceKey.useRichRenderer) private var useRichRenderer = true
@@ -188,6 +190,7 @@ struct ThreadMessageCard: View {
         dateTextOverride: String? = nil,
         initialRenderedBody: RenderedBody? = nil,
         renderPool: ThreadConversationRenderPool? = nil,
+        bodyKey: String? = nil,
         webViewStoreRecycler: ThreadWebViewStoreRecycler? = nil,
         inviteReconciler: CalendarInviteReconciler? = nil,
         note: LocalMessageNote? = nil,
@@ -213,8 +216,10 @@ struct ThreadMessageCard: View {
         self.inviteReconciler = inviteReconciler
         let renderPool = renderPool ?? ThreadConversationRenderPool()
         self.renderPool = renderPool
+        let bodyKey = bodyKey ?? header.id
+        self.bodyKey = bodyKey
         self.webViewStoreRecycler = webViewStoreRecycler
-        _renderedBody = State(initialValue: initialRenderedBody ?? renderPool.cachedRenderedBody(for: header.id))
+        _renderedBody = State(initialValue: initialRenderedBody ?? renderPool.cachedRenderedBody(for: bodyKey))
         // Never check out from `webViewStoreRecycler` inside `init` because
         // SwiftUI reconstructs view structs on parent redraws while keeping
         // existing `@State`. Checkout runs exclusively in `.onAppear` and
@@ -319,7 +324,7 @@ struct ThreadMessageCard: View {
                 releaseOwnedWebViewStore()
                 return
             }
-            if renderedBody == nil, let cached = renderPool.cachedRenderedBody(for: header.id) {
+            if renderedBody == nil, let cached = renderPool.cachedRenderedBody(for: bodyKey) {
                 renderedBody = cached
             }
             acquireWebViewStoreIfNeeded()
@@ -335,7 +340,7 @@ struct ThreadMessageCard: View {
         }
         .onAppear {
             if isExpanded {
-                if renderedBody == nil, let cached = renderPool.cachedRenderedBody(for: header.id) {
+                if renderedBody == nil, let cached = renderPool.cachedRenderedBody(for: bodyKey) {
                     renderedBody = cached
                 }
                 acquireWebViewStoreIfNeeded()
@@ -742,7 +747,7 @@ struct ThreadMessageCard: View {
                         store: htmlWebViewStore,
                         html: html,
                         contentIdentity: HTMLBodyContentIdentity(
-                            messageID: header.id,
+                            messageID: bodyKey,
                             revision: renderedBodyRevision,
                             utf8Count: html.utf8.count
                         ),
@@ -753,9 +758,9 @@ struct ThreadMessageCard: View {
                         renderingMode: htmlRenderingMode,
                         onOpenURL: { handleLink($0, bodyHTML: html) },
                         fallbackText: renderedBody?.plainText,
-                        initialMeasuredHeight: renderPool.measuredHeight(for: header.id),
+                        initialMeasuredHeight: renderPool.measuredHeight(for: bodyKey),
                         onMeasuredHeightChange: { height in
-                            renderPool.recordMeasuredHeight(height, for: header.id)
+                            renderPool.recordMeasuredHeight(height, for: bodyKey)
                         }
                     )
                 } else if isWebViewDemoted {
@@ -770,7 +775,7 @@ struct ThreadMessageCard: View {
                     )
                     .frame(
                         maxWidth: .infinity,
-                        minHeight: renderPool.measuredHeight(for: header.id),
+                        minHeight: renderPool.measuredHeight(for: bodyKey),
                         alignment: .topLeading
                     )
                     .contentShape(Rectangle())
@@ -957,7 +962,7 @@ struct ThreadMessageCard: View {
             // The same enrichment path also handles preloaded and re-expanded cards.
             renderedBody = rendered
             renderedBodyRevision &+= 1
-            renderPool.cacheRenderedBody(rendered, for: messageID)
+            renderPool.cacheRenderedBody(rendered, for: bodyKey)
             onBodyLoaded?(messageID, rendered)
             await updateDerivedBodyState()
             while nativeHTMLImportRefreshPending, !Task.isCancelled, bodyLoadID == requestID {
@@ -1014,7 +1019,7 @@ struct ThreadMessageCard: View {
             if resolved.html != currentBody.html {
                 renderedBody = resolved
                 renderedBodyRevision &+= 1
-                renderPool.cacheRenderedBody(resolved, for: header.id)
+                renderPool.cacheRenderedBody(resolved, for: bodyKey)
             }
             inlineCIDResolvedMessageID = header.id
         }

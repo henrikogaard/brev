@@ -29,13 +29,13 @@ struct WidgetSnapshotAccountRemovalTests {
         let session: AppSession
         let backends: [MockBackend]
 
-        init(accounts: [String]) async throws {
+        init(accounts: [String], subject: String? = nil) async throws {
             directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("brev-widget-removal-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             store = WidgetSnapshotStore(directory: directory)
             publisher = WidgetSnapshotPublisher(store: store)
-            backends = accounts.map(WidgetSnapshotAccountRemovalTests.backend(named:))
+            backends = accounts.map { WidgetSnapshotAccountRemovalTests.backend(named: $0, subject: subject) }
             for backend in backends {
                 try await backend.connect()
             }
@@ -93,12 +93,12 @@ struct WidgetSnapshotAccountRemovalTests {
 
     private static let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox, unreadCount: 2, totalCount: 1)
 
-    private static func backend(named name: String) -> MockBackend {
+    private static func backend(named name: String, subject: String?) -> MockBackend {
         let account = BrevAccount(id: "imap:\(name)", displayName: name, emailAddress: "\(name)@example.test")
         let header = MessageHeader(
             id: "INBOX:\(name)", threadID: "t-\(name)", folderID: "INBOX",
             from: Correspondent(name: "Sender-\(name)", email: "sender@\(name).example"),
-            subject: "Subject-\(name)", snippet: "", date: Date(timeIntervalSince1970: 1_800_000_000)
+            subject: subject ?? "Subject-\(name)", snippet: "", date: Date(timeIntervalSince1970: 1_800_000_000)
         )
         return MockBackend(account: account, folders: [inbox], messagesByFolder: ["INBOX": [header]])
     }
@@ -160,6 +160,13 @@ struct WidgetSnapshotAccountRemovalTests {
         )
         await session.restoreCurrentAccount()
         #expect(fixture.file.isEmpty)
+    }
+
+    @Test("a sign-in code in a subject never reaches the widget")
+    func signInCode() async throws {
+        let fixture = try await Fixture(accounts: ["work"], subject: "Your verification code is 482913")
+        #expect(fixture.store.load()?.previews.count == 1)
+        #expect(!fixture.file.contains("482913"))
     }
 
     @Test("an account that is added again returns to the snapshot")

@@ -327,7 +327,8 @@ public enum PIMOccurrenceProjector {
         let initialPeriod = fastForwardStart(
             masterStart: masterStart,
             rule: rule,
-            interval: interval,
+            // An event that lasts for several periods can start long before the interval and still be going on.
+            target: interval.start.addingTimeInterval(-max(0, master.end?.timeIntervalSince(masterStart) ?? 0)),
             calendar: calendar
         )
         var period = initialPeriod
@@ -424,12 +425,12 @@ public enum PIMOccurrenceProjector {
 
     /// The first period worth enumerating. COUNT rules must enumerate
     /// from DTSTART so the count is honored; unbounded rules jump to
-    /// the period just before the interval instead of evaluating
+    /// the period just before `target` instead of evaluating
     /// thousands of dead candidates.
     private static func fastForwardStart(
         masterStart: Date,
         rule: PIMValidatedRecurrence,
-        interval: DateInterval,
+        target: Date,
         calendar: Calendar
     ) -> Int {
         if rule.count != nil { return 0 }
@@ -439,7 +440,7 @@ public enum PIMOccurrenceProjector {
             span = calendar.dateComponents(
                 [.day],
                 from: calendar.startOfDay(for: masterStart),
-                to: calendar.startOfDay(for: interval.start)
+                to: calendar.startOfDay(for: target)
             ).day
         case .weekly:
             guard let startWeek = weekStart(
@@ -448,7 +449,7 @@ public enum PIMOccurrenceProjector {
                 calendar: calendar
             ),
                 let endWeek = weekStart(
-                    containing: interval.start,
+                    containing: target,
                     weekStart: rule.weekStart,
                     calendar: calendar
                 )
@@ -465,7 +466,7 @@ public enum PIMOccurrenceProjector {
             )
             let to = calendar.dateComponents(
                 [.year, .month],
-                from: interval.start
+                from: target
             )
             span = ((to.year ?? 0) - (from.year ?? 0)) * 12
                 + (to.month ?? 0) - (from.month ?? 0)
@@ -473,7 +474,7 @@ public enum PIMOccurrenceProjector {
             span = calendar.dateComponents(
                 [.year],
                 from: masterStart,
-                to: interval.start
+                to: target
             ).year
         }
         guard let span, span > 0 else { return 0 }

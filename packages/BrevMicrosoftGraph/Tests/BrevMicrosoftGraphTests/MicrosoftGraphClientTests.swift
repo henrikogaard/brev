@@ -529,8 +529,8 @@ struct MicrosoftGraphClientTests {
         #expect(draft.id == "draft-1")
         try await client.sendDraft(id: draft.id, scope: sharedScope)
 
-        let hits = try await client.searchMessages(query: "budget", folderID: nil, scope: sharedScope)
-        #expect(hits.map(\.id) == ["hit-1"])
+        let hits = try await client.findMessages(.search("budget"), folderID: nil, scope: sharedScope)
+        #expect(hits.messages.map(\.id) == ["hit-1"])
 
         let requests = await transport.recordedRequests
         // Shared mailbox requests MUST route to /v1.0/users/<percent-encoded>/...

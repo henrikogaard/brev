@@ -118,6 +118,19 @@ struct HTMLBodyReaderScriptsTests {
         #expect(try await reader.css("color", of: "document.getElementById('onBrand')") == "rgb(17, 24, 39)")
     }
 
+    @Test("folded reply history gets the same colors as the rest of the mail")
+    func colorsFoldedHistory() async throws {
+        let reader = try await TestReader("""
+        <p>Thanks!</p><blockquote type="cite"><div id="card" style="background:#ffffff !important">
+        <p id="ink" style="color:#111111 !important">\(String(repeating: "An earlier reply. ", count: 50))</p></div></blockquote>
+        """, width: 600)
+        defer { reader.close() }
+        #expect(try await reader.css("display", of: "document.querySelector('blockquote')") == "none")
+        #expect(try await reader.css("background-color", of: "document.getElementById('card')") == "rgba(0, 0, 0, 0)")
+        #expect(try await reader.css("color", of: "document.getElementById('ink')")
+            == Self.rgb(reader.style.textColorHex))
+    }
+
     @Test("lines are flat and in the color of the theme, and round corners stay round")
     func evensOutLines() async throws {
         let reader = try await TestReader("""

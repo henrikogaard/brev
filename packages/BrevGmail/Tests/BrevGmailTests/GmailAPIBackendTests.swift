@@ -1163,6 +1163,12 @@ struct GmailAPIBackendTests {
         ))
         #expect(await transport.requestedLabelID == "projects")
         #expect(await transport.lastQuery() == "-has:attachment is:read -is:starred")
+        // Both ends of the range are part of it, to the second. A date would leave out the last day.
+        _ = try await backend.search(SearchQuery(
+            dateRange: Date(timeIntervalSince1970: 1_000_000.5) ... Date(timeIntervalSince1970: 2_000_000),
+            execution: .serverOnly
+        ))
+        #expect(await transport.lastQuery() == "after:999999 before:2000001")
     }
 
     @Test("All Mail consistently excludes Spam and Trash online and offline")

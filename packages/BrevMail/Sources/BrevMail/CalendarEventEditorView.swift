@@ -229,10 +229,7 @@ public struct CalendarEventEditorView: View {
         Group {
             DatePicker(
                 String(localized: "Starts", bundle: .module),
-                selection: Binding(get: { draft.start }, set: { date in
-                    draft.start = date
-                    if draft.isAllDay, draft.end <= date { draft.lastDay = date }
-                }),
+                selection: Binding(get: { draft.start }, set: { draft.moveStart(to: $0) }),
                 displayedComponents: draft.isAllDay
                     ? [.date]
                     : [.date, .hourAndMinute]
@@ -321,12 +318,12 @@ public struct CalendarEventEditorView: View {
         }
     }
 
-    /// Weekday toggles for weekly repeats — the start day is always
-    /// implied, so the picker adds extra days.
+    /// Weekday toggles for weekly repeats. The start day is always one of
+    /// them, so the picker adds extra days.
     private var weekdayPicker: some View {
         HStack(spacing: BrevSpacing.xxs) {
             ForEach(ICSParser.Weekday.allCases, id: \.self) { day in
-                let selected = draft.repeatWeekdays.contains(day)
+                let selected = draft.weeklyDays.contains(day)
                 Button {
                     if selected {
                         draft.repeatWeekdays.remove(day)
@@ -798,10 +795,7 @@ private extension CalendarEventEditorView {
                     rowLabel(String(localized: "Starts", bundle: .module))
                     DatePicker(
                         String(localized: "Starts", bundle: .module),
-                        selection: Binding(get: { draft.start }, set: { date in
-                            draft.start = date
-                            if draft.isAllDay, draft.end <= date { draft.lastDay = date }
-                        }),
+                        selection: Binding(get: { draft.start }, set: { draft.moveStart(to: $0) }),
                         displayedComponents: dateComponents
                     )
                     .labelsHidden()

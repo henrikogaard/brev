@@ -925,6 +925,7 @@ public struct MessageListView: View {
             )
             navigation.requestReload()
         } catch {
+            mutationErrorStatus = MessageListPresentation.mutationErrorStatus(for: error)
             navigation.requestReload()
         }
     }
@@ -4523,15 +4524,11 @@ public struct MessageListView: View {
             // folder loses the unread count, the destination gains it
             // (The related feature request). A future folder-list refresh from the
             // backend will correct any drift.
-            if !backend.capabilities.contains(.labels) {
-                let unread = originals.filter { !$0.isRead && $0.folderID != destination.id }
-                for (folderID, group) in Dictionary(grouping: unread, by: \.folderID) {
-                    onUnreadCountChanged(folderID, -group.count)
-                }
-                onUnreadCountChanged(destination.id, unread.count)
-            }
+            countMovedUnread(originals, to: destination)
             await notifyMutationRemoved(messageIDs: ids)
         } catch {
+            // Undo takes back the whole command or nothing, and these have no receipt.
+            if error is PartialMutationError { receipts.append(nil) }
             guard canApplyMutationResponse(request) else {
                 finishMutation(request)
                 return
@@ -4542,8 +4539,18 @@ public struct MessageListView: View {
             loadedFolderHeaders = restored.loadedFolderHeaders
             mutationErrorStatus = MessageListPresentation.mutationErrorStatus(for: error)
             finishMutation(request)
+            countMovedUnread(originals.filter { completedIDs.contains($0.id) }, to: destination)
             if !completedIDs.isEmpty { await notifyMutationRemoved(messageIDs: Array(completedIDs)) }
         }
+    }
+
+    private func countMovedUnread(_ moved: [MessageHeader], to destination: Folder) {
+        guard !backend.capabilities.contains(.labels) else { return }
+        let unread = moved.filter { !$0.isRead && $0.folderID != destination.id }
+        for (folderID, group) in Dictionary(grouping: unread, by: \.folderID) {
+            onUnreadCountChanged(folderID, -group.count)
+        }
+        onUnreadCountChanged(destination.id, unread.count)
     }
 
     private func bulkDelete(confirmedPermanent: Bool = false) async {
@@ -4589,6 +4596,8 @@ public struct MessageListView: View {
             finishMutation(request)
             await notifyMutationRemoved(messageIDs: ids)
         } catch {
+            // Undo takes back the whole command or nothing, and these have no receipt.
+            if error is PartialMutationError { receipts.append(nil) }
             guard canApplyMutationResponse(request) else {
                 finishMutation(request)
                 return

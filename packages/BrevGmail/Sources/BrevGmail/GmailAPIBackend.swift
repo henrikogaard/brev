@@ -2026,8 +2026,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             if !scope.includeSpamTrash {
                 guard !message.labelIDs.contains("SPAM"), !message.labelIDs.contains("TRASH") else { continue }
             }
-            if let folderID = query.folderID, !folderID.isEmpty, folderID != "ALL_MAIL" {
-                guard message.labelIDs.contains(folderID) else { continue }
+            if let folderID = query.folderID, !folderID.isEmpty {
+                guard GmailLabelVisibility.lists(message.labelIDs, under: folderID) else { continue }
             }
             let header = Self.header(
                 from: message,
@@ -3727,8 +3727,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     public func setJunk(_ isJunk: Bool, for messageIDs: [String]) async throws {
         let add = isJunk ? ["SPAM"] : ["INBOX"]
         let remove = isJunk ? ["INBOX"] : ["SPAM"]
-        do { try await applyLabelMutation(messageIDs: messageIDs, add: add, remove: remove) }
-        catch { guard await enqueueIfRetryable(.setJunk(isJunk), messageIDs: messageIDs, error: error) else { throw error } }
+        do {
+            try await applyLabelMutation(messageIDs: messageIDs, add: add, remove: remove)
+            emit(.folderRefreshed(folderID: add[0]))
+        } catch { guard await enqueueIfRetryable(.setJunk(isJunk), messageIDs: messageIDs, error: error) else { throw error } }
     }
 
     /// Captures the label delta for this move so Undo preserves unrelated labels.
@@ -3768,10 +3770,12 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             try await performMove(messageIDs: messageIDs, to: destination, unsure: &unsure)
         } catch {
             queued = await enqueue(.move(folderID: destination.id), messageIDs: messageIDs, error: error)
+            if error is PartialMutationError { emit(.folderRefreshed(folderID: destination.id)) }
             guard let queued else { throw error }
             if !undoesQueuedMove { return nil }
             noteUnsure(unsure, inMove: queued.id)
         }
+        if queued == nil { emit(.folderRefreshed(folderID: destination.id)) }
         let waiting = queued?.id
         let progress = GmailMoveUndoProgress()
         let changes = Self.moveLabelChanges(to: destination)
@@ -3798,6 +3802,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             restoredFromTrash(restored)
             await putBack(drafts)
             try await refreshStoredMessages(restored)
+            emit(.folderRefreshed(folderID: destination.id))
+            emit(.folderRefreshed(folderID: sourceFolder.id))
             return Dictionary(messageIDs.map { ($0, $0) }, uniquingKeysWith: { first, _ in first })
         }
     }
@@ -3815,46 +3821,31 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     public func move(messageIDs: [String], to folder: Folder) async throws {
-        var before: [String: GmailMessage] = [:]
-        for chunk in messageIDs.chunked(maxCount: 1000) {
-            try? await before.merge(cachedMessages(ids: chunk)) { $1 }
-        }
         do {
             try await performMove(messageIDs: messageIDs, to: folder)
-            announceMove(of: messageIDs, from: before, to: folder)
+            emit(.folderRefreshed(folderID: folder.id))
         } catch {
-            if let partial = error as? PartialMutationError {
-                announceMove(of: partial.completedMessageIDs, from: before, to: folder)
-            }
+            if error is PartialMutationError { emit(.folderRefreshed(folderID: folder.id)) }
             guard await enqueueIfRetryable(.move(folderID: folder.id), messageIDs: messageIDs, error: error) else { throw error }
         }
     }
 
-    /// Tells open lists and the sidebar which folders the messages left. `moveWithUndo` needs no such event, because
-    /// the list that calls it has already removed the rows.
-    private func announceMove(of messageIDs: [String], from before: [String: GmailMessage], to folder: Folder) {
-        let change = Self.moveLabelChanges(to: folder)
-        var left: [String: [String]] = [:]
-        for id in messageIDs {
-            guard let old = before[id]?.labelIDs else { continue }
-            let new = Set(old).subtracting(change.remove).union(change.add)
-            for folderID in Self.foldersLeft(from: old, to: new) {
-                left[folderID, default: []].append(id)
-            }
-        }
+    /// Tells open lists and the sidebar which messages left which folders.
+    private func announceLeft(_ left: [String: [String]]) {
         for (folderID, ids) in left.sorted(by: { $0.key < $1.key }) {
             emit(.messagesRemoved(folderID: folderID, messageIDs: ids))
         }
-        emit(.folderRefreshed(folderID: folder.id))
     }
 
-    /// The folders that listed a message with the labels `old` and no longer do with `new`. Moving it to Trash or Spam
-    /// takes it out of every label, although it keeps them.
-    private static func foldersLeft(from old: some Collection<String>, to new: some Collection<String>) -> [String] {
-        let allMail = !GmailLabelVisibility.isHidden(old) && GmailLabelVisibility.isHidden(new)
-            ? [GmailLabelVisibility.allMailID] : []
-        return GmailLabelVisibility.listedLabelIDs(old).subtracting(GmailLabelVisibility.listedLabelIDs(new))
-            .filter { !isHiddenStateLabel($0) } + allMail
+    /// The folders that list a message with these labels. In Trash or Spam it keeps its labels, but no label lists it.
+    private static func listingFolderIDs(_ labels: some Collection<String>) -> Set<String> {
+        GmailLabelVisibility.listedLabelIDs(labels).filter { !isHiddenStateLabel($0) }
+            .union(GmailLabelVisibility.isHidden(labels) ? [] : [GmailLabelVisibility.allMailID])
+    }
+
+    /// The folders that listed a message with the labels `old` and no longer do with `new`.
+    private static func foldersLeft(from old: some Collection<String>, to new: some Collection<String>) -> Set<String> {
+        listingFolderIDs(old).subtracting(listingFolderIDs(new))
     }
 
     private func performMove(messageIDs: [String], to folder: Folder) async throws {
@@ -3883,6 +3874,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private func trashMessages(_ messageIDs: [String], requestedAt: Date? = nil, unsure: inout [String]) async throws {
         let client = try mutationClient()
         var completed = Set<String>()
+        var left: [String: [String]] = [:]
+        defer { announceLeft(left) }
         do {
             for chunk in messageIDs.chunked(maxCount: 100) {
                 let cached = try await cachedMessages(ids: chunk)
@@ -3914,6 +3907,12 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                     unsure += unknown
                     try await refreshStoredMessages(unknown)
                     completed.formUnion(unknown)
+                }
+                for id in chunk where completed.contains(id) {
+                    guard let old = cached[id]?.labelIDs else { continue }
+                    for folderID in Self.foldersLeft(from: old, to: old + ["TRASH"]) {
+                        left[folderID, default: []].append(id)
+                    }
                 }
                 if let failure = outcome.failure { throw failure }
             }
@@ -3994,8 +3993,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             return
         }
         var unsure: [String] = []
-        do { try await trashMessages(toTrash, unsure: &unsure) }
-        catch { guard await enqueueIfRetryable(.delete, messageIDs: toTrash, error: error) else { throw error } }
+        do {
+            try await trashMessages(toTrash, unsure: &unsure)
+            emit(.folderRefreshed(folderID: "TRASH"))
+        } catch { guard await enqueueIfRetryable(.delete, messageIDs: toTrash, error: error) else { throw error } }
     }
 
     private func permanentlyDeleteTrashedMessages(_ ids: [String]) async throws {
@@ -4004,6 +4005,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             throw MailBackendError.notSupported(.providerAPI)
         }
         var completed = Set<String>()
+        defer { if !completed.isEmpty { announceLeft(["TRASH": ids.filter(completed.contains)]) } }
         do {
             for id in ids {
                 // Another device may have restored this message since the last sync.
@@ -5803,12 +5805,12 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         let after = try await messageSummaries(ids: changedIDs)
         let labels = try await store.labels(accountID: account.id)
         var events = Self.diff(before: before, after: after, labels: labels)
-        // An archived message's update is routed to its new label, and that of a deleted one to Trash.
+        // An update is routed to one folder only, so every list that the message left is told here.
         var left: [String: [String]] = [:]
         for (id, prior) in before {
-            guard let current = after[id]?.labelIDs else { continue }
-            let isHidden = GmailLabelVisibility.isHidden(current)
-            for folderID in Self.foldersLeft(from: prior.labelIDs, to: current) where isHidden || folderID == "INBOX" {
+            let folderIDs = after[id].map { Self.foldersLeft(from: prior.labelIDs, to: $0.labelIDs) }
+                ?? Self.listingFolderIDs(prior.labelIDs)
+            for folderID in folderIDs {
                 left[folderID, default: []].append(id)
             }
         }
@@ -5898,25 +5900,20 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             })
     }
 
-    /// Emits one event per folder and kind; payloads carry the same message
-    /// IDs the former per-message events did.
+    /// Emits the added and updated messages, at most 1,000 per event.
     private static func diff(before: [String: GmailMessageSummary], after: [String: GmailMessageSummary],
                              labels: [GmailLabel]) -> [MailEvent] {
-        let added = after.keys.filter { before[$0] == nil }.sorted().prefix(1000)
-        let removed = before.keys.filter { after[$0] == nil }.sorted().prefix(1000)
+        let added = after.keys.filter { before[$0] == nil }.sorted()
         let updated = after.keys.filter { id in
             guard let previous = before[id], let current = after[id] else { return false }
             return previous.contentHash != current.contentHash
-        }.sorted().prefix(1000)
+        }.sorted()
         var events: [MailEvent] = []
         for (folderID, ids) in Self.groupedByFolder(added.map { ($0, after[$0]?.labelIDs ?? []) }, labels: labels) {
-            events.append(.messagesAdded(folderID: folderID, messageIDs: ids))
-        }
-        for (folderID, ids) in Self.groupedByFolder(removed.map { ($0, before[$0]?.labelIDs ?? []) }, labels: labels) {
-            events.append(.messagesRemoved(folderID: folderID, messageIDs: ids))
+            events += ids.chunked(maxCount: 1000).map { .messagesAdded(folderID: folderID, messageIDs: $0) }
         }
         for (folderID, ids) in Self.groupedByFolder(updated.map { ($0, after[$0]?.labelIDs ?? []) }, labels: labels) {
-            events.append(.messagesUpdated(folderID: folderID, messageIDs: ids))
+            events += ids.chunked(maxCount: 1000).map { .messagesUpdated(folderID: folderID, messageIDs: $0) }
         }
         return events
     }
@@ -5962,10 +5959,26 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return client
     }
 
-    /// Reads messages that must all be in the store.
+    /// Reads messages that must all exist.
     private func canonicalMessages(_ messageIDs: [String]) async throws -> [String: GmailMessage] {
-        let messages = try await cachedMessages(ids: messageIDs)
+        let messages = try await knownMessages(messageIDs)
         if let missing = messageIDs.first(where: { messages[$0] == nil }) { throw MailBackendError.notFound(id: missing) }
+        return messages
+    }
+
+    /// Reads messages from the store, and those found only by a search in Gmail from there. The result lacks messages
+    /// that Gmail no longer has. Without a network, the search result itself has to do.
+    private func knownMessages(_ messageIDs: [String]) async throws -> [String: GmailMessage] {
+        var messages = try await cachedMessages(ids: messageIDs)
+        let missing = messageIDs.filter { messages[$0] == nil }
+        guard !missing.isEmpty, lock.withLock({ isConnected }) else { return messages }
+        do {
+            try await messages.merge(listingMetadata(missing)) { $1 }
+        } catch {
+            let found = lock.withLock { missing.compactMap { searchMetadataCache[$0] } }
+            guard found.count == missing.count else { throw error }
+            messages.merge(found.map { ($0.id, $0) }) { $1 }
+        }
         return messages
     }
 
@@ -5986,9 +5999,12 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         guard !messageIDs.isEmpty else { return }
         try await requireServerMessages(messageIDs)
         var completed = Set<String>()
+        var left: [String: [String]] = [:]
+        defer { announceLeft(left) }
         do {
             for chunk in messageIDs.chunked(maxCount: 1000) {
-                var current = try await cachedMessages(ids: chunk)
+                let before = try await knownMessages(chunk)
+                var current = before
                 var failure: (any Error)? = chunk.first { current[$0] == nil }.map { MailBackendError.notFound(id: $0) }
                 var ready = chunk
                 var restored: [String: GmailMessage] = [:]
@@ -6024,6 +6040,14 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                         GmailStoreDelta(accountID: account.id, upsertedMessages: chunk.compactMap { updated[$0] }),
                         adjustsServerLabelCounts: true
                     )
+                }
+                for id in chunk {
+                    guard let old = before[id]?.labelIDs, let new = updated[id]?.labelIDs else { continue }
+                    // A message that loses its star stays in an open list of starred mail, so a slip can be taken back.
+                    for folderID in Self.foldersLeft(from: old, to: new)
+                        where folderID != "STARRED" || GmailLabelVisibility.isHidden(new) {
+                        left[folderID, default: []].append(id)
+                    }
                 }
                 completed.formUnion(outcome.confirmed.filter { current[$0] != nil })
                 if let failure { throw failure }
@@ -6247,7 +6271,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 name: "All Mail",
                 role: .allMail,
                 parentID: nil,
-                unreadCount: 0,
+                unreadCount: localCounts["ALL_MAIL"]?.unread ?? 0,
                 totalCount: localCounts["ALL_MAIL"]?.total ?? 0
             ))
         }
@@ -6691,14 +6715,6 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         GmailMessageDateOrdering.parseDate(value, internalDate: internalDate)
     }
 
-    /// Shared `yyyy/MM/dd` writer for Gmail search query date ranges.
-    private static let searchQueryDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy/MM/dd"
-        return formatter
-    }()
-
     private static func headerMap(_ headers: [GmailMessageHeader]) -> [String: String] {
         headers.reduce(into: [String: String]()) { result, header in
             let key = header.name.lowercased()
@@ -6715,21 +6731,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return "\"\(escaped)\""
     }
 
-    private static func gmailQuery(from query: SearchQuery) -> String {
-        var terms = [String]()
-        if !query.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { terms.append(query.text) }
-        if let from = query.from, !from.isEmpty { terms.append("from:\(gmailOperatorValue(from))") }
-        if let to = query.to, !to.isEmpty { terms.append("to:\(gmailOperatorValue(to))") }
-        if let subject = query.subject, !subject.isEmpty { terms.append("subject:\(gmailOperatorValue(subject))") }
-        if query.hasAttachments == true { terms.append("has:attachment") }
-        if query.isUnread == true { terms.append("is:unread") }
-        if query.isFlagged == true { terms.append("is:starred") }
-        if let folderID = query.folderID { terms.append("label:\(folderID)") }
-        if let range = query.dateRange {
-            terms.append("after:\(searchQueryDateFormatter.string(from: range.lowerBound))")
-            terms.append("before:\(searchQueryDateFormatter.string(from: range.upperBound))")
-        }
-        return terms.joined(separator: " ")
+    /// Whole seconds since 1970, also for the open ends that callers write as `distantPast` and `distantFuture`.
+    private static func epochSeconds(_ date: Date) -> Int {
+        Int(min(max(date.timeIntervalSince1970.rounded(.down), 1), 253_402_300_799))
     }
 
     private struct SearchScope {
@@ -6756,8 +6760,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         if let value = query.isUnread { terms.append(value ? "is:unread" : "is:read") }
         if let value = query.isFlagged { terms.append(value ? "is:starred" : "-is:starred") }
         if let range = query.dateRange {
-            terms.append("after:\(searchQueryDateFormatter.string(from: range.lowerBound))")
-            terms.append("before:\(searchQueryDateFormatter.string(from: range.upperBound))")
+            // Gmail reads a date as midnight in its own time zone, which leaves out the last day. Seconds are exact, and
+            // both limits are exclusive.
+            terms.append("after:\(epochSeconds(range.lowerBound) - 1)")
+            terms.append("before:\(epochSeconds(range.upperBound) + 1)")
         }
 
         var labelID: String?

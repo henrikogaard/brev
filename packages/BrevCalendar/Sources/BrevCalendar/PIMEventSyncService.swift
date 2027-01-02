@@ -317,27 +317,25 @@ public actor PIMEventSyncService {
             for: source.id,
             collectionID: collection.id
         )
-        var merged: [PIMEvent]
-        if result.isFullSnapshot {
-            let kept = Set(result.keptItemKeys)
-            merged = result.events + current.filter {
-                kept.contains($0.providerItemKey)
-            }
-        } else {
-            let upsertedKeys = Set(result.events.map(\.providerItemKey))
-            let removedKeys = Set(result.removedItemKeys)
-            merged = current.filter {
-                !removedKeys.contains($0.providerItemKey)
-                    && !upsertedKeys.contains($0.providerItemKey)
-            } + result.events
+        let local = PIMSyncLocalChanges(before: cached, now: current, key: \.providerItemKey)
+        // The cursor would skip what the provider sent for an item that changed here, so the next sync asks again.
+        if local.overlap(result.events.map(\.providerItemKey) + result.removedItemKeys) {
+            result.nextCursorToken = cursor?.token
         }
-        merged = droppingStaleHrefs(in: merged, incoming: result.events)
+        let incoming = result.events.filter { !local.changedKeys.contains($0.providerItemKey) }
+        var merged = local.kept(from: current, result: (
+            isFullSnapshot: result.isFullSnapshot, keptKeys: result.keptItemKeys,
+            upsertedKeys: incoming.map(\.providerItemKey), removedKeys: result.removedItemKeys
+        ))
+        merged = result.isFullSnapshot ? incoming + merged : merged + incoming
+        merged = droppingStaleHrefs(in: merged, incoming: incoming)
 
         // The complete generation commits before its checkpoint: a crash
         // between the two writes re-syncs conservatively rather than
         // skipping changes (ADR-0072 sync rule 1). An unchanged generation
         // is already on disk. The first one is always written, so an empty
         // collection has a cache too.
+        try await requireRegistered(source)
         if merged != current || cursor == nil {
             try await eventStore.saveEvents(
                 merged,
@@ -345,6 +343,7 @@ public actor PIMEventSyncService {
                 collectionID: collection.id
             )
         }
+        try await requireRegistered(source)
         try await cursorStore.saveCursor(
             PIMSyncCursor(
                 collectionID: collection.id,
@@ -354,6 +353,11 @@ public actor PIMEventSyncService {
             for: source.id
         )
         return (result.events.count, result.removedItemKeys.count)
+    }
+
+    /// The user can remove the source while the provider answers. Nothing may be stored for it after that.
+    private func requireRegistered(_ source: PIMSource) async throws {
+        guard try await coordinator.source(id: source.id) != nil else { throw PIMEventSyncServiceError.unknownSource }
     }
 
     /// Drops cached records an incoming item supersedes by identity:

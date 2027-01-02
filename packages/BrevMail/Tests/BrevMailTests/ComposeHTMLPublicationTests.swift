@@ -168,6 +168,18 @@ struct ComposeHTMLPublicationTests {
         #expect(published == ["full quote"])
     }
 
+    @Test("saving at once doesn't publish HTML for text that Brev has just replaced")
+    @MainActor
+    func staleTextIsNotFlushed() {
+        var published: [String] = []
+        let controller = ComposeHTMLPublicationController<String>(
+            isCurrent: { false }, serialize: { $0 }, publish: { published.append($0) }
+        )
+        controller.schedule("snippet")
+        controller.flush()
+        #expect(published.isEmpty)
+    }
+
     @Test("publication debounce stays below one interactive frame budget")
     func publicationDebounceStaysBounded() {
         #expect(ComposeHTMLPublicationPolicy.debounceNanoseconds <= 100_000_000)
