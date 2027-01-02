@@ -346,6 +346,15 @@ struct MessageTrackerStripTests {
         #expect(rendered.contains(#"src="data:image/png;base64,AAAA""#))
     }
 
+    @Test("a message with blocked images can't make the system look up a server name")
+    func blockedLinkElements() {
+        let html = #"<p>Hi</p><LINK rel="dns-prefetch" href="//reader-1.example.com"><link rel=preconnect href=//b.example>"#
+        let blocked = HTMLBodyLoadPlan.resolve(allowRemoteContent: false, blockerAvailable: true)
+        #expect(!blocked.renderedBodyHTML(originalHTML: html).lowercased().contains("<link"))
+        let allowed = HTMLBodyLoadPlan.resolve(allowRemoteContent: true, blockerAvailable: true)
+        #expect(allowed.renderedBodyHTML(originalHTML: html) == html)
+    }
+
     @Test("the reader note accurately counts blocked and unblocked trackers")
     func readerNote() {
         #expect(MessageTrackerNote.text(trackerCount: 0, strippingEnabled: true) == nil)

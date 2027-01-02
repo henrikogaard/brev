@@ -25387,6 +25387,22 @@
         }
       }
     },
+    "Couldn't print the conversation" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't print the conversation"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke skrive ut samtalen"
+          }
+        }
+      }
+    },
     "Couldn't print the message" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -25767,6 +25783,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Brev har ikke lov til å legge til hendelser i kalenderne dine."
+          }
+        }
+      }
+    },
+    "%lld messages couldn't be deleted." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld message couldn't be deleted."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld messages couldn't be deleted."
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld melding kunne ikke slettes."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld meldinger kunne ikke slettes."
+                }
+              }
+            }
           }
         }
       }

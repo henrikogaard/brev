@@ -17,7 +17,12 @@ enum MessageHTMLImportPolicy {
         prepareForNativeImport(html, stripTrackingPixels: stripTrackingPixels)
     }
 
+    /// The importer loads what it finds, and a message only gets here without consent when no remote address was
+    /// recognized. One that is hidden must not load either.
     static func prepareForNativeImport(_ html: String, stripTrackingPixels: Bool) -> String {
+        guard MessageRemoteContentDetector.hasRemoteAssets(html) else {
+            return MessageHTMLResourceRemover.removingResources(from: html)
+        }
         guard stripTrackingPixels else { return html }
         return MessageRemoteContentDetector.strippingLikelyTrackers(html).html
     }
