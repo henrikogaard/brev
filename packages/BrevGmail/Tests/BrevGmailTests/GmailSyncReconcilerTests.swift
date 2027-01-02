@@ -669,6 +669,41 @@ struct GmailSyncReconcilerTests {
         _ = try await secondReconciler.deltaSync()
         #expect(await secondClient.requestedMessageIDs().isEmpty)
     }
+
+    @Test("messages that lost their sender and subject get them back over several passes")
+    func repairsMessagesWithoutHeaders() async throws {
+        func message(_ id: String, subject: String?) -> GmailMessage {
+            GmailMessage(id: id, threadID: id, labelIDs: ["INBOX"], payload: subject.map {
+                GmailMessagePart(headers: [GmailMessageHeader(name: "Subject", value: $0)])
+            })
+        }
+        let ids = ["m1", "m2", "m3"]
+        let client = FakeGmailClient(
+            profile: GmailProfile(emailAddress: "user@example.com", historyID: "25"),
+            historyPages: [GmailHistoryPage(history: [], historyID: "25")],
+            messages: Dictionary(uniqueKeysWithValues: ids.map { ($0, message($0, subject: "Subject \($0)")) })
+        )
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: "acct",
+            state: GmailAccountState(
+                accountID: "acct", emailAddress: "user@example.com", historyID: "20", metadataHeadersVersion: 1
+            ),
+            labels: [],
+            messages: [message("whole", subject: "Untouched")] + ids.map { message($0, subject: nil) }
+        ))
+        let reconciler = GmailSyncReconciler(
+            client: client, store: store, accountID: "acct", configuration: .init(maxInitialMessages: 2)
+        )
+
+        #expect(try await reconciler.deltaSync().metadataHeadersVersion == 1)
+        #expect(try await reconciler.deltaSync().metadataHeadersVersion == GmailAPIClient.metadataHeadersVersion)
+        #expect(await client.requestedMessageIDs().sorted() == ids)
+        for id in ids {
+            let headers = try await store.message(accountID: "acct", messageID: id)?.payload?.headers
+            #expect(headers?.first?.value == "Subject \(id)")
+        }
+    }
 }
 
 private final class FakeGmailClient: GmailAPIClientProtocol, @unchecked Sendable {

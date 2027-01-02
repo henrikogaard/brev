@@ -249,15 +249,24 @@ extension GmailMessage {
         )
     }
 
+    /// The message without its text and files. The sender, the subject and the other headers that a list
+    /// or a conversation shows stay, in the same form as after a metadata sync.
     func withoutContent() -> GmailMessage {
-        GmailMessage(
+        let keptHeaders = Set(GmailAPIClient.requiredMetadataHeaders.map { $0.lowercased() })
+        return GmailMessage(
             id: id,
             threadID: threadID,
             labelIDs: labelIDs,
             snippet: snippet,
             historyID: historyID,
             internalDate: internalDate,
-            sizeEstimate: sizeEstimate
+            sizeEstimate: sizeEstimate,
+            payload: payload.map { part in
+                GmailMessagePart(
+                    mimeType: part.mimeType,
+                    headers: part.headers.filter { keptHeaders.contains($0.name.lowercased()) }
+                )
+            }
         )
     }
 

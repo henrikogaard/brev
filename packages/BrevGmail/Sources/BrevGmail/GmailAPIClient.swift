@@ -158,7 +158,9 @@ public extension GmailAPIClientProtocol {
 public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
     /// Schema version of `requiredMetadataHeaders`. Bump whenever new headers
     /// are added so opted-in Gmail delta sync backfills older cached rows once.
-    public static let metadataHeadersVersion = 1
+    /// Version 2 repairs messages that lost their headers when Brev removed old
+    /// text and files from the device.
+    public static let metadataHeadersVersion = 2
 
     /// RFC 5322 headers required to render a useful cached Gmail message.
     public static let requiredMetadataHeaders = [

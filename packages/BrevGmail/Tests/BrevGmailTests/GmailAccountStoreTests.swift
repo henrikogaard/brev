@@ -569,7 +569,11 @@ struct GmailAccountStoreTests {
                 id: String(format: "msg-%04d", idx),
                 threadID: "thread-\(idx)",
                 labelIDs: ["INBOX"],
-                internalDate: String(1_800_000_000_000 + idx * 1000)
+                internalDate: String(1_800_000_000_000 + idx * 1000),
+                payload: GmailMessagePart(
+                    mimeType: "text/plain", headers: [GmailMessageHeader(name: "Subject", value: "Subject \(idx)")],
+                    body: GmailMessageBody(data: "SGVsbG8")
+                )
             )
         }
         try await store.replaceSnapshot(Self.snapshot(
@@ -622,6 +626,9 @@ struct GmailAccountStoreTests {
             6
         ]))
         #expect(try await store.cachedBodyMessageIDs(accountID: "acct-1") == Set(["msg-1199"]))
+        let evicted = try await store.message(accountID: "acct-1", messageID: "msg-0001")
+        #expect(evicted?.payload?.headers.map(\.value) == ["Subject 1"])
+        #expect(evicted?.payload?.body == nil)
 
         // State-only no-op deltas (e.g. periodic sync with zero changed messages/labels)
         // must not bump mutationVersion and force unnecessary header index rebuilds.
