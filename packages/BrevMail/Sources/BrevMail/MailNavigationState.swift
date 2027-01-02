@@ -1351,6 +1351,9 @@ public final class MailNavigationState {
              .messagesRemoved(let folderID, _),
              .messagesUpdated(let folderID, _):
             changedFolderID = folderID
+            #if os(macOS)
+            SenderContextFreshness.shared.mailDidChange()
+            #endif
         case .accountConnected,
              .accountDisconnected,
              .draftKeptSeparately,

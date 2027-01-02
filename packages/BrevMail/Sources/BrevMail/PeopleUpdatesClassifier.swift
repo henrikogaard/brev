@@ -270,6 +270,25 @@ enum PeopleUpdatesListLayoutPolicy {
         }
         return visibleIDs
     }
+
+    /// Returns the messages a bulk action works on. A checked row that stands for a whole
+    /// conversation brings the older messages in the same folder along. In an open conversation
+    /// each message has its own check mark, so only the checked ones count.
+    static func bulkTargetIDs(
+        for selection: Set<MessageHeader.ID>,
+        in presentation: MessageListPresentationSnapshot,
+        groupsThreads: Bool,
+        expandedThreadIDs: Set<String>
+    ) -> Set<MessageHeader.ID> {
+        guard groupsThreads else { return selection }
+        var ids = selection
+        for row in presentation.headers where selection.contains(row.id) && !expandedThreadIDs.contains(row.threadID) {
+            for member in presentation.headersByThreadID[row.threadID] ?? [] where member.folderID == row.folderID {
+                ids.insert(member.id)
+            }
+        }
+        return ids
+    }
 }
 
 /// Deterministic, local-only classifier for the People / Updates inbox split (ADR-0035 amendment).

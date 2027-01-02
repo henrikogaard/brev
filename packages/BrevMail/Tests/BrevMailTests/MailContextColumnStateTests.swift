@@ -141,6 +141,25 @@ struct MailContextColumnStateTests {
         #expect(await cache.value(for: secondKey, now: start) == second)
     }
 
+    @Test("sender history is read again after mail has changed")
+    @MainActor
+    func senderHistoryIsStaleAfterAChange() async {
+        let cache = SenderContextSnapshotCache(capacity: 4, timeToLive: 60)
+        let key = SenderContextCacheKey(
+            sourceID: MailSourceID(accountID: "account", mailboxID: "primary"), senderEmail: "stale@example.com"
+        )
+        let navigation = MailNavigationState(selectedFolderID: "inbox")
+        let before = SenderContextFreshness.shared.revision
+        await cache.insert(Self.snapshot(email: "stale@example.com"), for: key, revision: before)
+        #expect(cache.isCurrent(key, revision: before))
+
+        // A move out of a folder that isn't open counts too.
+        navigation.requestReloadIfVisibleFolderChanged(.messagesRemoved(folderID: "archive", messageIDs: ["a"]))
+
+        #expect(!cache.isCurrent(key, revision: SenderContextFreshness.shared.revision))
+        #expect(cache.cachedValueSynchronously(for: key) != nil)
+    }
+
     @Test("sender history loads immediately on first click and debounces only rapid key-repeat")
     func senderHistoryUsesShortDebounce() async {
         #expect(MailContextSenderLoadPolicy.debounceNanoseconds > 0)

@@ -11797,6 +11797,9 @@ public struct BrevMailRootView: View {
             guard ObjectIdentifier(backend) == ObjectIdentifier(selectedBackend) else { return }
             await refreshOutboxCount()
         case .folderRefreshed, .messagesAdded, .messagesRemoved, .messagesUpdated:
+            #if os(macOS)
+            SenderContextFreshness.shared.mailDidChange()
+            #endif
             if case .messagesRemoved(let folderID, let messageIDs) = event {
                 navigation.unifiedInboxChange.send(.init(
                     origin: .backend(ObjectIdentifier(backend)), folderID: folderID, removed: Set(messageIDs)

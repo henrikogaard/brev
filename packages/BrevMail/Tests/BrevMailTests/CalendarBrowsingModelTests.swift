@@ -1255,6 +1255,47 @@ extension CalendarBrowsingModelTests {
         #expect(covered.count == 5)
     }
 
+    @Test("an open date of a series shows its own version once it has one", arguments: ["google", "caldav", "cancelled"])
+    func changedOccurrenceReplacesTheOpenOne(kind: String) async throws {
+        let eventStore = EventStore()
+        let master = Self.seriesMaster(id: "m1", sourceID: "s1", collectionID: "c1", start: Self.oct16)
+        let model = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]],
+            events: ["s1|c1": [master]],
+            eventStore: eventStore
+        )
+        await model.load()
+        model.viewMode = .agenda
+        model.selectDay(Self.oct16)
+        let third = try #require(model.visibleOccurrences.first { $0.occurrenceIndex == 2 })
+        model.selectedOccurrenceID = third.id
+
+        let start = try #require(third.originalStart)
+        let changed = PIMEvent(
+            id: "m1-third",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: kind == "caldav" ? "m1" : "m1_third",
+            summary: "Daily sync, moved",
+            start: start.addingTimeInterval(1800),
+            end: start.addingTimeInterval(5400),
+            status: kind == "cancelled" ? .cancelled : .confirmed,
+            recurrenceID: start,
+            seriesMasterItemKey: kind == "caldav" ? nil : "m1"
+        )
+        try await eventStore.saveEvents([master, changed], for: "s1", collectionID: "c1")
+        await model.load()
+
+        if kind == "cancelled" {
+            #expect(model.selectedOccurrence == nil)
+        } else {
+            #expect(model.selectedOccurrenceID == changed.id)
+            #expect(model.selectedOccurrence?.event.summary == "Daily sync, moved")
+            #expect(model.selectedOccurrence?.start == changed.start)
+        }
+    }
+
     @Test("a later occurrence keeps its identity only while it remains in the navigated period")
     func laterOccurrenceSelection() async throws {
         let eventStore = EventStore()

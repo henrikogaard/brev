@@ -558,7 +558,7 @@ public struct MessageListView: View {
                     allFolders: allFolders,
                     workflowSourceID: workflowSourceID,
                     resolveHeader: { id in headers.first(where: { $0.id == id }) },
-                    bulkDeleteConfirmation: { MailDeleteConfirmation(headers: selectedBulkHeaders, folders: allFolders) },
+                    bulkDeleteConfirmation: { MailDeleteConfirmation(headers: bulkTargetHeaders, folders: allFolders) },
                     onConfirmDelete: { header in
                         // Dismissal clears dialog state before an asynchronous action can read it.
                         performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
@@ -2695,10 +2695,10 @@ public struct MessageListView: View {
     }
 
     private func presentBulkMove() {
-        guard !blocksFiling(selectedBulkHeaders) else { return }
+        guard !blocksFiling(bulkTargetHeaders) else { return }
         performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .move))
         navigation.presentedSheet = .moveTo(
-            messageIDs: Array(navigation.bulkSelection),
+            messageIDs: Array(bulkTargetIDs),
             sourceID: sourceID,
             currentFolderID: folder?.id
         )
@@ -2715,12 +2715,12 @@ public struct MessageListView: View {
         let originFolderID = folder?.id ?? header.folderID
         let isBulk = navigation.bulkSelection.contains(header.id)
         // Every drop target rejects a payload without IDs, also in another window.
-        guard !(isBulk ? selectedBulkHeaders : [header]).contains(where: \.isOnlyOnThisDevice) else {
+        guard !(isBulk ? bulkTargetHeaders : [header]).contains(where: \.isOnlyOnThisDevice) else {
             return DraggableMessageID(ids: [])
         }
         if isBulk {
             return DraggableMessageID(
-                ids: Array(navigation.bulkSelection),
+                ids: Array(bulkTargetIDs),
                 sourceID: sourceID,
                 folderID: originFolderID
             )
@@ -2845,6 +2845,23 @@ public struct MessageListView: View {
 
     private var selectedBulkHeaders: [MessageHeader] {
         headers.filter { navigation.bulkSelection.contains($0.id) }
+    }
+
+    /// The checked messages, with the older ones of each closed conversation. Snooze and Done find
+    /// the rest of a conversation themselves and use `selectedBulkHeaders`.
+    private var bulkTargetIDs: Set<MessageHeader.ID> {
+        PeopleUpdatesListLayoutPolicy.bulkTargetIDs(
+            for: navigation.bulkSelection,
+            in: presentationSnapshot,
+            // The Updates tab lists every message on its own.
+            groupsThreads: allowsInlineThreadDisclosure && groupByThread && backend.groupsMessagesIntoThreads,
+            expandedThreadIDs: expandedThreadIDs
+        )
+    }
+
+    private var bulkTargetHeaders: [MessageHeader] {
+        let ids = bulkTargetIDs
+        return headers.filter { ids.contains($0.id) }
     }
 
     private func workflowVisibleHeaders(
@@ -4362,7 +4379,7 @@ public struct MessageListView: View {
     }
 
     private func bulkSetRead(_ value: Bool) async {
-        let ids = Array(navigation.bulkSelection)
+        let ids = Array(bulkTargetIDs)
         guard !ids.isEmpty, canStartMutation() else { return }
         let idSet = Set(ids)
         let originals = headers.filter { idSet.contains($0.id) }
@@ -4426,7 +4443,8 @@ public struct MessageListView: View {
     }
 
     private func bulkSetFlag(_ value: Bool) async {
-        let ids = Array(navigation.bulkSelection)
+        // One flag is enough to find a conversation again, but Unflag has to clear them all.
+        let ids = Array(value ? navigation.bulkSelection : bulkTargetIDs)
         guard !ids.isEmpty, canStartMutation() else { return }
         let idSet = Set(ids)
         let originals = headers.filter { idSet.contains($0.id) }
@@ -4478,7 +4496,7 @@ public struct MessageListView: View {
     }
 
     private func bulkMove(to destination: Folder, undoDescription: String? = nil) async {
-        let selectedIDs = navigation.bulkSelection
+        let selectedIDs = bulkTargetIDs
         guard !selectedIDs.isEmpty, canStartMutation() else { return }
         let selectedHeaders = headers.filter { selectedIDs.contains($0.id) }
         guard Set(selectedHeaders.map(\.id)) == selectedIDs else {
@@ -4547,7 +4565,7 @@ public struct MessageListView: View {
     }
 
     private func bulkDelete(confirmedPermanent: Bool = false) async {
-        let ids = Array(navigation.bulkSelection)
+        let ids = Array(bulkTargetIDs)
         guard !ids.isEmpty, canStartMutation() else { return }
         let idSet = Set(ids)
         let originals = headers.filter { idSet.contains($0.id) }

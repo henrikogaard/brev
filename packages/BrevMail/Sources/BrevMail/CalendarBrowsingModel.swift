@@ -841,6 +841,18 @@ public final class CalendarBrowsingModel {
         })
     }
 
+    /// The record that changes or cancels one date of a series, if there is one.
+    private func changedOccurrence(replacing occurrence: PIMEventOccurrence, in series: PIMEvent) -> PIMEvent? {
+        guard occurrence.isProjected, let originalStart = occurrence.originalStart else { return nil }
+        return events.first { event in
+            event.id != series.id && event.recurrenceID == originalStart
+                && event.sourceID == series.sourceID && event.collectionID == series.collectionID
+                && (event.seriesMasterItemKey == series.providerItemKey
+                    || event.providerItemKey == series.providerItemKey
+                    || (event.uid != nil && event.uid == series.uid))
+        }
+    }
+
     /// Drops a stale selection after reloads; never auto-selects — the
     /// detail pane shows a placeholder until the user picks an event.
     private func reconcileSelection() {
@@ -856,6 +868,10 @@ public final class CalendarBrowsingModel {
             $0.id == selectedOccurrenceID
         }) {
             retainedOccurrence = live
+        } else if let retainedOccurrence, let changed = changedOccurrence(replacing: retainedOccurrence, in: record) {
+            // The open date got its own version, so the series no longer has it.
+            self.selectedOccurrenceID = changed.status == .cancelled ? nil : changed.id
+            reconcileSelection()
         } else if let retainedOccurrence {
             // Refresh the snapshot's authoritative record so detail
             // shows post-sync fields.

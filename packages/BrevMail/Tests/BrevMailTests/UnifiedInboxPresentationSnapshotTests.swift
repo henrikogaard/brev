@@ -54,6 +54,10 @@ struct UnifiedInboxPresentationSnapshotTests {
         #expect(snapshot.visibleBulkRowIDs(expandedThreadKeys: []) == [foreign.id, parent.id])
         let visible: Set<UnifiedInboxItem.ID> = grouped ? [foreign.id, parent.id, child.id] : [foreign.id, parent.id]
         #expect(snapshot.visibleBulkRowIDs(expandedThreadKeys: [key]) == visible)
+        #expect(snapshot.bulkTargetIDs(for: [parent.id], expandedThreadKeys: [])
+            == (grouped ? [parent.id, child.id] : [parent.id]))
+        #expect(snapshot.bulkTargetIDs(for: [parent.id], expandedThreadKeys: [key]) == [parent.id])
+        #expect(snapshot.bulkTargetIDs(for: [foreign.id], expandedThreadKeys: []) == [foreign.id])
         #expect(snapshot.selectedRowID(selectedMessageID: nil, selectedSourceID: parent.sourceID,
                                        expandedThreadIDs: []) == nil)
         #expect(snapshot.selectedRowID(selectedMessageID: child.header.id, selectedSourceID: nil,

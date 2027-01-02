@@ -320,6 +320,23 @@ struct UnifiedInboxPresentationSnapshot {
         Set(displayedRows(parents: displayedParents, expandedThreadKeys: expandedThreadKeys).lazy.map(\.id))
     }
 
+    /// The messages a bulk action works on: the checked ones, with the older messages of each
+    /// closed conversation in the same account and folder.
+    func bulkTargetIDs(
+        for selection: Set<UnifiedInboxItem.ID>, expandedThreadKeys: Set<String>
+    ) -> Set<UnifiedInboxItem.ID> {
+        var ids = selection
+        for row in visibleItems where selection.contains(row.id) {
+            let key = UnifiedInboxThreadGrouping.key(for: row)
+            guard (threadCounts[key] ?? 1) > 1, !expandedThreadKeys.contains(key) else { continue }
+            for member in itemsByThreadKey[key] ?? []
+                where member.sourceID == row.sourceID && member.header.folderID == row.header.folderID {
+                ids.insert(member.id)
+            }
+        }
+        return ids
+    }
+
     private var displayedParents: [UnifiedInboxItem] {
         guard !dateSections.isEmpty, !pinnedMessageIDs.isEmpty || dateSections.contains(where: \.isCollapsed) else {
             return visibleItems
