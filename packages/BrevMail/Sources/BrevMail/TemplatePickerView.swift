@@ -214,6 +214,7 @@ private struct TemplateSearch: ViewModifier {
                 placement: .navigationBarDrawer(displayMode: .always),
                 prompt: Text("Search templates", bundle: .module)
             )
+            .brevSearchHint()
         } else {
             content
         }

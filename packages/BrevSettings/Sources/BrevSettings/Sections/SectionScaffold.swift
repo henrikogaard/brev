@@ -160,6 +160,7 @@ extension View {
             placement: UIDevice.current.userInterfaceIdiom == .pad ? .navigationBarDrawer(displayMode: .always) : .automatic,
             prompt: Text(verbatim: prompt)
         )
+        .brevSearchHint()
     }
     #endif
 

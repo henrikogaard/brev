@@ -176,6 +176,7 @@ private struct MailListSearchModifier: ViewModifier {
             ) { token in
                 Label(token.title, systemImage: token.symbolName)
             }
+            .brevSearchHint()
             .mailSearchFocus($fieldFocused)
             .modifier(toolbar)
             .searchScopes(mailboxScope, activation: .onSearchPresentation) {

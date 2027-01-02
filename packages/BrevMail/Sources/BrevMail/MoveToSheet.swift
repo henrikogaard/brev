@@ -135,6 +135,7 @@ public struct MoveToSheet: View {
                 placement: .navigationBarDrawer(displayMode: .always),
                 prompt: Text("Search folders", bundle: .module)
             )
+            .brevSearchHint()
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
             .navigationTitle(Text(verbatim: title))
             .navigationBarTitleDisplayMode(.inline)

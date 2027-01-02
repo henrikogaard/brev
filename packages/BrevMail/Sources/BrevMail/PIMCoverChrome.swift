@@ -279,8 +279,9 @@ struct PIMNavigation<Sidebar: View, ListColumn: View, Detail: View>: View {
             .brevMailPaneSurface(.content)
             .searchable(
                 text: $searchText, isPresented: $searchPresented, placement: toolbar.placement,
-                prompt: Text(searchPrompt).foregroundStyle(theme.textSecondary.color)
+                prompt: Text(searchPrompt)
             )
+            .brevSearchHint()
             .mailSearchFocus($searchFocused)
             .onChange(of: hinge.isFlatPortrait && preferredCompactColumn == .detail) { _, hidden in
                 if hidden { searchFocused = false }

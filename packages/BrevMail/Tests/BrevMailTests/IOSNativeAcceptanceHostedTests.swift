@@ -119,6 +119,39 @@ struct IOSNativeAcceptanceHostedTests {
         #expect(fitted.height > 0 && fitted.height <= 44.5)
     }
 
+    @Test("The hint in the mail search field uses the theme's secondary text", arguments: [BrevTheme.graphite, .paper])
+    func searchHintColor(theme: BrevTheme) throws {
+        let page = NavigationStack {
+            List { Text(verbatim: "Message") }
+                .mailListSearch(
+                    navigation: MailNavigationState(),
+                    configuration: MailListSearchConfiguration(
+                        showsMailboxScope: true, offersFieldTokens: true, offersSuggestions: false, availableExecutions: []
+                    )
+                )
+        }
+        .brevTheme(theme)
+        let host = UIHostingController(rootView: page)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        Self.settle(window: window, duration: 0.5)
+
+        var pages: [UIViewController] = [host]
+        var search: UISearchController?
+        while search == nil, let page = pages.popLast() {
+            search = page.navigationItem.searchController
+            pages.append(contentsOf: page.children)
+        }
+        let hint = try #require(search?.searchBar.searchTextField.attributedPlaceholder)
+        #expect(hint.string == MessageListSearchFieldPolicy.searchPrompt(platform: .iOS))
+        #expect(hint.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor == UIColor(theme.textSecondary.color))
+    }
+
     @Test("An attached marker inside a hidden reusable cell cannot steal a scroll correction")
     func hiddenCellMarker() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
