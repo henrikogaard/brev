@@ -268,14 +268,17 @@ struct GmailAttachmentIndexTests {
         ))
         #expect(attHitsAllMail.map(\.id) == ["msg-att"])
 
-        // Custom label query exposes canonical \Trash membership on dual-labeled messages.
-        let workFolder = Folder(id: "Label_Work", name: "Work", role: .custom)
-        let mailbox = try await backend.currentMailbox()
+        // A message in Trash is listed only there, and its header says so and still names its label.
+        let source = try await backend.sourceID(for: backend.currentMailbox())
         let workHeaders = try await backend.cachedMessageHeaders(
-            in: workFolder,
-            sourceID: backend.sourceID(for: mailbox)
+            in: Folder(id: "Label_Work", name: "Work", role: .custom), sourceID: source
         )
-        let dualLabeled = try #require(workHeaders.first { $0.id == "msg-trash-work" })
+        #expect(!workHeaders.contains { $0.id == "msg-trash-work" })
+        let trashHeaders = try await backend.cachedMessageHeaders(
+            in: Folder(id: "TRASH", name: "Trash", role: .trash), sourceID: source
+        )
+        let dualLabeled = try #require(trashHeaders.first { $0.id == "msg-trash-work" })
+        #expect(dualLabeled.labels.contains("Work"))
         #expect(dualLabeled.labels.contains { $0.caseInsensitiveCompare("\\Trash") == .orderedSame })
     }
 
