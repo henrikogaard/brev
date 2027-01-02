@@ -92,13 +92,7 @@ public struct PIMDAVContactWriter: Sendable {
 
     public init(
         transport: @escaping Transport = { request in
-            let (data, response) = try await URLSession.shared.data(
-                for: request
-            )
-            guard let http = response as? HTTPURLResponse else {
-                throw WriteError.invalidResponse
-            }
-            return (data, http)
+            try await URLSessionPIMDAVTransport.writes.send(request)
         }
     ) {
         self.transport = transport

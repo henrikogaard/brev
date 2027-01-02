@@ -31,6 +31,9 @@ public protocol PIMDAVTransport: Sendable {
 /// The session delegate declines every redirect, so responses arrive as the
 /// raw 3xx and the client decides whether the next hop stays in origin.
 public struct URLSessionPIMDAVTransport: PIMDAVTransport {
+    /// Shared by the writers. A followed redirect turns a PUT into a GET, whose 200 looks like a saved item.
+    public static let writes = URLSessionPIMDAVTransport()
+
     private let session: URLSession
 
     /// `requestTimeout` bounds each request's total run time. The default
