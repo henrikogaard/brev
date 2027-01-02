@@ -1267,16 +1267,50 @@ public struct MicrosoftGraphFolderDeltaResult: Sendable, Equatable {
     public let removedIDs: [String]
     /// New `@odata.deltaLink` to persist for the next incremental pass.
     public let deltaLink: String?
+    /// Page to continue from when the run stopped at the page cap before Graph returned a delta link.
+    public let nextLink: String?
+
+    /// Whether Graph listed everything. An unfinished run must not be used to remove cached folders.
+    public var isComplete: Bool { nextLink == nil }
 
     /// Creates a folder delta result.
     public init(
         upserted: [MicrosoftGraphMailFolder],
         removedIDs: [String],
-        deltaLink: String?
+        deltaLink: String?,
+        nextLink: String? = nil
     ) {
         self.upserted = upserted
         self.removedIDs = removedIDs
         self.deltaLink = deltaLink
+        self.nextLink = nextLink
+    }
+}
+
+/// How Graph looks for messages. It cannot combine the two in one request.
+public enum MicrosoftGraphMessageQuery: Sendable, Equatable {
+    /// A text search in Keyword Query Language.
+    case search(String)
+    /// OData conditions that must all be true. An empty list matches every message.
+    case filter([String])
+
+    var queryItems: [URLQueryItem] {
+        switch self {
+        case .search(let query):
+            let escaped = query
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            return [URLQueryItem(name: "$search", value: "\"\(escaped)\"")]
+        case .filter(let conditions):
+            // Graph sorts by a property only when the filter starts with it.
+            return [
+                URLQueryItem(
+                    name: "$filter",
+                    value: (["receivedDateTime ge 1900-01-01T00:00:00Z"] + conditions).joined(separator: " and ")
+                ),
+                URLQueryItem(name: "$orderby", value: "receivedDateTime desc")
+            ]
+        }
     }
 }
 

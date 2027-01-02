@@ -267,13 +267,14 @@ struct MicrosoftGraphWarmRestoreTests {
             scope _: MicrosoftGraphMailboxScope
         ) async throws {}
 
-        func searchMessages(
-            query _: String,
+        func findMessages(
+            _: MicrosoftGraphMessageQuery,
             folderID _: String?,
             scope _: MicrosoftGraphMailboxScope,
-            pageSize _: Int
-        ) async throws -> [MicrosoftGraphMessage] {
-            []
+            pageSize _: Int,
+            nextLink _: String?
+        ) async throws -> (messages: [MicrosoftGraphMessage], nextLink: String?) {
+            ([], nil)
         }
 
         func listCategories(scope _: MicrosoftGraphMailboxScope) async throws -> [MicrosoftGraphOutlookCategory] {

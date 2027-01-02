@@ -97,6 +97,8 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
     private var deltaCounter = 0
     private var deltaListedIDs: [String: Set<String>] = [:]
     private(set) var requestedDeltaLinks: [String?] = []
+    private(set) var requestedFolderDeltaLinks: [String?] = []
+    private var queuedFolderDelta: MicrosoftGraphFolderDeltaResult?
     private(set) var sentMail: [MicrosoftGraphSendMailRequest] = []
     private var failingMove: (remaining: Int, error: MicrosoftGraphError)?
     private(set) var createdDraftPayloads: [MicrosoftGraphDraftPayload] = []
@@ -271,6 +273,11 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         queuedDeltas += results
     }
 
+    /// Answers the next `deltaFolders` call with this result.
+    func queueFolderDelta(_ result: MicrosoftGraphFolderDeltaResult) {
+        queuedFolderDelta = result
+    }
+
     func calls(_ prefix: String) -> [String] {
         recordedCalls.filter { $0.hasPrefix(prefix) }
     }
@@ -349,6 +356,11 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
 
     func deltaFolders(scope: MicrosoftGraphMailboxScope, deltaLink: String?) async throws -> MicrosoftGraphFolderDeltaResult {
         try guardOnline("deltaFolders:\(scope.mailboxKey)")
+        requestedFolderDeltaLinks.append(deltaLink)
+        if let queuedFolderDelta {
+            self.queuedFolderDelta = nil
+            return queuedFolderDelta
+        }
         let folders = foldersByScope[scope.mailboxKey] ?? []
         return MicrosoftGraphFolderDeltaResult(
             upserted: folders,
@@ -385,7 +397,18 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
     ) async throws -> (messages: [MicrosoftGraphMessage], nextLink: String?) {
         try guardOnline("listMessages:\(scope.mailboxKey):\(folderID)")
         let items = (messagesByScope[scope.mailboxKey] ?? []).filter { $0.parentFolderId == folderID }
-        return (Array(items.prefix(pageSize)), nil)
+        return Self.page(of: items, size: pageSize, nextLink: nextLink)
+    }
+
+    /// Pages by position like Graph, so a change between two pages moves the later ones.
+    private static func page(
+        of items: [MicrosoftGraphMessage],
+        size: Int,
+        nextLink: String?
+    ) -> (messages: [MicrosoftGraphMessage], nextLink: String?) {
+        let start = nextLink.flatMap(Int.init) ?? 0
+        let end = start + size
+        return (Array(items.dropFirst(start).prefix(size)), end < items.count ? "\(end)" : nil)
     }
 
     func deltaMessages(
@@ -591,12 +614,24 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         sentMail.append(request)
     }
 
-    func searchMessages(query: String, folderID: String?, scope: MicrosoftGraphMailboxScope,
-                        pageSize: Int) async throws -> [MicrosoftGraphMessage] {
-        try guardOnline("search:\(scope.mailboxKey):\(query)")
-        return (messagesByScope[scope.mailboxKey] ?? []).filter {
-            ($0.subject ?? "").localizedCaseInsensitiveContains(query)
+    func findMessages(
+        _ query: MicrosoftGraphMessageQuery,
+        folderID: String?,
+        scope: MicrosoftGraphMailboxScope,
+        pageSize: Int,
+        nextLink: String?
+    ) async throws -> (messages: [MicrosoftGraphMessage], nextLink: String?) {
+        var items = messagesByScope[scope.mailboxKey] ?? []
+        if let folderID { items.removeAll { $0.parentFolderId != folderID } }
+        switch query {
+        case .search(let text):
+            try guardOnline("search:\(scope.mailboxKey):\(text)")
+            items.removeAll { !($0.subject ?? "").localizedCaseInsensitiveContains(text) }
+        case .filter(let conditions):
+            try guardOnline("filter:\(scope.mailboxKey):\(conditions.joined(separator: " and "))")
+            if conditions.contains("isRead eq false") { items.removeAll { $0.isRead == true } }
         }
+        return Self.page(of: items, size: pageSize, nextLink: nextLink)
     }
 
     func listCategories(scope: MicrosoftGraphMailboxScope) async throws -> [MicrosoftGraphOutlookCategory] {
@@ -900,6 +935,10 @@ struct MicrosoftGraphBackendTests {
 
         let (sharedHeaders, _) = try await backend.messages(in: sharedInbox, sourceID: sharedSource, pageToken: nil)
         #expect(sharedHeaders.map(\.id) == ["sh-msg-1"])
+        // Lookups that name only the folder find the shared mailbox while the primary one is active.
+        #expect(await backend.cachedMessageHeader(messageID: "sh-msg-1", folderID: "sh-inbox")?.id == "sh-msg-1")
+        #expect(await backend.cachedMessageHeaders(messageIDs: ["sh-msg-1"], folderID: "sh-inbox").count == 1)
+        #expect(await backend.cachedMessageHeader(messageID: "sh-msg-1", folderID: "inbox") == nil)
 
         // Draft save & send in shared mailbox routes strictly to `.shared("support@contoso.com")`.
         let draft = Draft(
