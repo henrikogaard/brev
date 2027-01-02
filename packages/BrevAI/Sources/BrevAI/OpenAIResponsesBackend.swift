@@ -177,6 +177,12 @@ public actor OpenAIResponsesBackend: AIBackend {
             }
         }
 
+        // Nothing that is shown or logged may repeat the key or the ChatGPT sign-in token.
+        func redacted(_ message: String) -> String {
+            guard let resolvedToken, !resolvedToken.isEmpty else { return message }
+            return message.replacingOccurrences(of: resolvedToken, with: "[REDACTED]")
+        }
+
         guard AIProviderConfiguration.isAllowedEndpointURL(baseURL) else {
             throw AIBackendError.unavailable(AIProviderModelDiscoveryError.insecureRemoteEndpoint.localizedDescription)
         }
@@ -280,12 +286,5 @@ public actor OpenAIResponsesBackend: AIBackend {
         } catch {
             throw AIBackendError.networkError(redacted(error.localizedDescription))
         }
-    }
-
-    private func redacted(_ message: String) -> String {
-        guard let key = apiKey, !key.isEmpty else { return message }
-        return message
-            .replacingOccurrences(of: key, with: "[REDACTED]")
-            .replacingOccurrences(of: "Bearer \(key)", with: "Bearer [REDACTED]")
     }
 }

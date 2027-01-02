@@ -368,10 +368,15 @@ struct LocalMCPServerTests {
             snippet: "Paid",
             date: Date(timeIntervalSince1970: 1_735_689_700)
         )
+        let deleted = MessageHeader(
+            id: "m-deleted", threadID: "t3", folderID: "trash",
+            from: Correspondent(name: "Sam", email: "sam@example.org"), subject: "Old", snippet: "",
+            date: Date(timeIntervalSince1970: 1_735_689_500)
+        )
         let backend = MockBackend(
             account: account,
             folders: [inbox, archive, trash, projectFolder],
-            messagesByFolder: ["inbox": [msg1, msg2]]
+            messagesByFolder: ["inbox": [msg1, msg2], "trash": [deleted]]
         )
 
         let settings = AgentAccessSettings(isEnabled: true, enabledAccountIDs: [account.id])
@@ -418,6 +423,21 @@ struct LocalMCPServerTests {
             ]
         ])
         #expect((trashResp["error"] as? [String: Any])?["code"] as? Int == -32602)
+
+        // So is taking a message out of Trash, and the user is never asked about a message Brev can't show.
+        for (messageID, code) in [("m-deleted", -32602), ("made-up", -32004)] {
+            let response = try await sendRPC(broker, [
+                "jsonrpc": "2.0",
+                "id": messageID,
+                "method": "tools/call",
+                "params": [
+                    "name": "archive_messages",
+                    "arguments": ["account_id": account.id, "message_ids": ["m1", messageID]]
+                ]
+            ])
+            #expect((response["error"] as? [String: Any])?["code"] as? Int == code)
+            #expect(coordinator.activeRequest == nil)
+        }
 
         // Approve archive_messages + reject concurrent write with rate_limited!
         let archiveTask = Task {
@@ -762,7 +782,8 @@ struct LocalMCPServerTests {
         }
         #expect(coordinator.activeRequest?.previews.map(\.id) == batch)
         #expect(coordinator.activeRequest?.previews.last?.subject == "Message 7")
-        #expect(backend.searchCallCount == 1)
+        // Trash once and Inbox once, however many messages there are.
+        #expect(backend.searchCallCount == 2)
         coordinator.denyActiveRequest()
         _ = try await approveTask.value
 

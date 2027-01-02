@@ -44,6 +44,19 @@ struct WidgetSnapshotStoreTests {
         #expect(store.load() == snapshot)
     }
 
+    @Test("two messages with the same subject in the same second are two rows")
+    func distinctRows() {
+        let rows = ["a", "b"].map { id in
+            WidgetMessagePreview(
+                senderName: "CI",
+                subject: "Build failed",
+                receivedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                link: URL(string: "brev://message/\(id)")
+            )
+        }
+        #expect(Set(rows.map(\.id)).count == 2)
+    }
+
     @Test("turning previews off is a change, also when no message is shown")
     func previewSettingIsContent() {
         let snapshot = WidgetSnapshot(totalUnread: 3, previews: [], showsPreviews: true)

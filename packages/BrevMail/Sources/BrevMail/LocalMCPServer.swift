@@ -813,7 +813,7 @@ public final class LocalMCPBroker {
         }
 
         do {
-            let folders = try await backend.folders()
+            let folders = try await backend.cachedFolders()
             if let error = postAwaitAccountError(id: id, toolName: "list_folders", accountID: accountID, client: client) {
                 return error
             }
@@ -1852,7 +1852,7 @@ public final class LocalMCPBroker {
 
         do {
             let boundary = mailScope(for: client)
-            let folders = boundary == nil ? try await backend.folders() : try await backend.cachedFolders()
+            let folders = try await backend.cachedFolders()
             let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
             let excludedMessageIDs = await excludedMessageIDs(in: folders, backend: backend)
             if excludedMessageIDs.contains(messageID) {
@@ -2019,8 +2019,10 @@ public final class LocalMCPBroker {
 
         let folders: [Folder]
         let targetFolder: Folder
+        // The user can look at another mailbox of the account before answering.
+        let sourceID = await (try? backend.currentMailbox()).map { backend.sourceID(for: $0) }
         do {
-            folders = try await backend.folders()
+            folders = try await backend.cachedFolders()
             if toolName == "archive_messages" {
                 guard let archive = NotificationActionExecutor.archiveDestinationFolder(in: folders) else {
                     recordAudit(
@@ -2083,25 +2085,51 @@ public final class LocalMCPBroker {
         }
 
         let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
+        let excludedMessageIDs = await excludedMessageIDs(in: folders, backend: backend)
+        // ADR-0095 §3: mail in Trash and Spam is out of reach, also to take it out of there.
+        guard excludedMessageIDs.isDisjoint(with: messageIDs) else {
+            recordAudit(
+                client: client,
+                toolName: toolName,
+                accountID: accountID,
+                parameterSummary: "blocked_trash_or_spam count=\(messageIDs.count)",
+                outcome: .denied
+            )
+            return errorResponse(
+                id: id,
+                code: -32602,
+                message: "Changing messages in Trash or Spam is permanently excluded from MCP."
+            )
+        }
         let previewHeaders = await (try? findHeaders(
             messageIDs: Set(messageIDs),
             in: backend,
             folders: folders,
             excludedFolderIDs: excludedFolderIDs,
-            excludedMessageIDs: nil
+            excludedMessageIDs: excludedMessageIDs
         )) ?? [:]
-        let previews: [MCPApprovalRequest.MessagePreview] = messageIDs.map { messageID in
-            if let header = previewHeaders[messageID] {
-                return MCPApprovalRequest.MessagePreview(
+        // The user approves what the prompt shows, so every message must be known.
+        let previews = messageIDs.compactMap { messageID in
+            previewHeaders[messageID].map { header in
+                MCPApprovalRequest.MessagePreview(
                     id: messageID,
                     sender: Self.formatCorrespondent(header.from),
                     subject: Self.redactedForSignInCodes(header.subject)
                 )
             }
-            return MCPApprovalRequest.MessagePreview(
-                id: messageID,
-                sender: accountID,
-                subject: messageID
+        }
+        guard previews.count == messageIDs.count else {
+            recordAudit(
+                client: client,
+                toolName: toolName,
+                accountID: accountID,
+                parameterSummary: "header_cache_miss count=\(messageIDs.count)",
+                outcome: .denied
+            )
+            return errorResponse(
+                id: id,
+                code: -32004,
+                message: "One or more messages were not found in the local cache. Nothing was changed."
             )
         }
 
@@ -2140,7 +2168,11 @@ public final class LocalMCPBroker {
                 return errorResponse(id: id, code: -32001, message: "Agent access was disabled before execution.")
             }
             do {
-                try await backend.move(messageIDs: messageIDs, to: targetFolder)
+                if let sourceID {
+                    try await backend.move(messageIDs: messageIDs, to: targetFolder, sourceID: sourceID)
+                } else {
+                    try await backend.move(messageIDs: messageIDs, to: targetFolder)
+                }
                 recordAudit(
                     client: client,
                     toolName: toolName,
@@ -2151,6 +2183,21 @@ public final class LocalMCPBroker {
                 return toolSuccessResponse(id: id, payload: [
                     "status": "approved",
                     "moved_count": messageIDs.count,
+                    "target_folder_id": targetFolder.id
+                ])
+            } catch let error as PartialMutationError where !error.completedMessageIDs.isEmpty {
+                recordAudit(
+                    client: client,
+                    toolName: toolName,
+                    accountID: accountID,
+                    parameterSummary: "moved=\(error.completedMessageIDs.count) \(paramSummary)",
+                    outcome: .approved
+                )
+                return toolSuccessResponse(id: id, payload: [
+                    "status": "partially_applied",
+                    "moved_count": error.completedMessageIDs.count,
+                    "moved_message_ids": error.completedMessageIDs,
+                    "failed_count": messageIDs.count - error.completedMessageIDs.count,
                     "target_folder_id": targetFolder.id
                 ])
             } catch {

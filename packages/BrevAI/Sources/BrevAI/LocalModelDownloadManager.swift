@@ -220,22 +220,22 @@ public struct URLSessionLocalModelDownloadTransport: LocalModelDownloadTransport
         }
 
         let expectedTotal = httpResponse.expectedContentLength
-        var buffer = Data()
+        // A model has billions of bytes. Appending to an array costs far less than to `Data`, and the iterator itself
+        // ends when the task is cancelled, so that is checked only once per chunk.
+        var buffer: [UInt8] = []
         buffer.reserveCapacity(chunkSizeBytes)
 
         do {
             for try await byte in bytes {
-                try Task.checkCancellation()
                 buffer.append(byte)
-                if buffer.count >= chunkSizeBytes {
-                    try await onChunk(buffer, expectedTotal)
+                if buffer.count == chunkSizeBytes {
+                    try Task.checkCancellation()
+                    try await onChunk(Data(buffer), expectedTotal)
                     buffer.removeAll(keepingCapacity: true)
                 }
             }
-            if !buffer.isEmpty {
-                try Task.checkCancellation()
-                try await onChunk(buffer, expectedTotal)
-            }
+            try Task.checkCancellation()
+            if !buffer.isEmpty { try await onChunk(Data(buffer), expectedTotal) }
         } catch let error as LocalModelDownloadError {
             throw error
         } catch is CancellationError {
