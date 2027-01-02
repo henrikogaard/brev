@@ -670,7 +670,10 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         ))
         GROUP BY ml.label_id
         UNION ALL
-        SELECT 'ALL_MAIL', COUNT(*), 0 FROM gmail_messages m
+        SELECT 'ALL_MAIL', COUNT(*), SUM(EXISTS (
+            SELECT 1 FROM gmail_message_labels un
+            WHERE un.account_id = m.account_id AND un.message_id = m.message_id AND un.label_id = 'UNREAD'
+        )) FROM gmail_messages m
         WHERE m.account_id = ? AND NOT EXISTS (
             SELECT 1 FROM gmail_message_labels ex
             WHERE ex.account_id = m.account_id AND ex.message_id = m.message_id AND ex.label_id IN ('TRASH', 'SPAM')
@@ -786,7 +789,10 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                     changes[labelID, default: (0, 0)].total += sign
                     if labels.contains("UNREAD") { changes[labelID, default: (0, 0)].unread += sign }
                 }
-                if !GmailLabelVisibility.isHidden(labels) { changes["ALL_MAIL", default: (0, 0)].total += sign }
+                if !GmailLabelVisibility.isHidden(labels) {
+                    changes["ALL_MAIL", default: (0, 0)].total += sign
+                    if labels.contains("UNREAD") { changes["ALL_MAIL", default: (0, 0)].unread += sign }
+                }
             }
         }
         return changes

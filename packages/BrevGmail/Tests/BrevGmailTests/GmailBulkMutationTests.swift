@@ -64,6 +64,48 @@ struct GmailBulkMutationTests {
         }
     }
 
+    @Test("mail that only a search in Gmail has found can be changed, moved, deleted and put back")
+    func changesMailThatIsNotStored() async throws {
+        let box = try await BulkMailbox(count: 4)
+        defer { box.remove() }
+        try await box.store.apply(GmailStoreDelta(accountID: BulkMailbox.account.id, removedMessageIDs: box.ids))
+        try await box.backend.setRead(true, for: ["m0000"])
+        try await box.backend.move(messageIDs: ["m0001"], to: BulkMailbox.work)
+        let undo = try #require(try await box.backend.moveWithUndo(
+            messageIDs: ["m0002"], from: BulkMailbox.inbox, to: BulkMailbox.trash, sourceID: BulkMailbox.source
+        ))
+        try await box.backend.delete(messageIDs: ["m0003"])
+        #expect(try await box.outdatedIDs().isEmpty)
+        #expect(try await box.labels("m0000") == ["INBOX"])
+        #expect(try await box.labels("m0001") == ["UNREAD", "work"])
+        #expect(try await box.labels("m0003") == ["TRASH", "UNREAD"])
+        _ = try await undo.restore()
+        #expect(try await box.labels("m0002") == ["INBOX", "UNREAD"])
+    }
+
+    @Test("a deletion, a junk report and a move with Undo are announced as well")
+    func otherMovesAreAnnounced() async throws {
+        let box = try await BulkMailbox(count: 3)
+        defer { box.remove() }
+        let stream = box.backend.subscribeToChanges()
+        try await box.backend.delete(messageIDs: ["m0000"])
+        try await box.backend.setJunk(true, for: ["m0001"])
+        let undo = try #require(try await box.backend.moveWithUndo(
+            messageIDs: ["m0002"], from: BulkMailbox.inbox, to: BulkMailbox.work, sourceID: BulkMailbox.source
+        ))
+        _ = try await undo.restore()
+        var left: [String: [String]] = [:]
+        var refreshed: [String] = []
+        for await event in stream {
+            if case .messagesRemoved(let folderID, let ids) = event { left[folderID, default: []] += ids }
+            guard case .folderRefreshed(let folderID) = event else { continue }
+            refreshed.append(folderID)
+            if folderID == "INBOX" { break }
+        }
+        #expect(left == ["INBOX": box.ids, "ALL_MAIL": ["m0000", "m0001"]])
+        #expect(refreshed == ["TRASH", "SPAM", "work", "work", "INBOX"])
+    }
+
     @Test("messages in Trash are taken out of it before they are moved together")
     func moveOutOfTrash() async throws {
         let box = try await BulkMailbox(count: 6, labels: ["TRASH", "STARRED"])

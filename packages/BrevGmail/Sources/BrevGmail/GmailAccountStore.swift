@@ -568,11 +568,13 @@ public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAccelerated
         var totals: [String: Int] = [:]
         var unreads: [String: Int] = [:]
         var allMailTotal = 0
+        var allMailUnread = 0
         for message in messages {
             let labelSet = Set(message.labelIDs)
             let isUnread = labelSet.contains("UNREAD")
             if !GmailLabelVisibility.isHidden(labelSet) {
                 allMailTotal += 1
+                if isUnread { allMailUnread += 1 }
             }
             for labelID in GmailLabelVisibility.listedLabelIDs(labelSet) {
                 totals[labelID, default: 0] += 1
@@ -587,7 +589,7 @@ public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAccelerated
             result[labelID] = GmailLabelCount(unread: unreads[labelID] ?? 0, total: total)
         }
         if allMailTotal > 0 {
-            result["ALL_MAIL"] = GmailLabelCount(unread: 0, total: allMailTotal)
+            result["ALL_MAIL"] = GmailLabelCount(unread: allMailUnread, total: allMailTotal)
         }
         return result
     }
